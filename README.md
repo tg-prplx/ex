@@ -1,0 +1,98 @@
+<h1 align="center">ex</h1>
+<p align="center">A terminal editor written in Rust, with VS Code-style shortcuts and no editing modes.</p>
+<p align="center"><a href="#install">Install</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#language-servers">Language servers</a> · <a href="#appearance">Appearance</a> · <a href="README.ru.md">По-русски</a></p>
+
+![ex editing its own theme code in Tokyo Night, with the file explorer, tabs and minimap](.github/ex.png)
+
+Open a project with `ex .`, press <kbd>Ctrl</kbd>+<kbd>P</kbd> to find a file, then start typing. Use <kbd>F1</kbd> to look up any command by name or shortcut.
+
+## Install
+
+Use a current [stable Rust toolchain](https://rustup.rs/) and a C compiler. On macOS, the Xcode Command Line Tools provide the compiler.
+
+```sh
+cargo install --locked --git https://github.com/tg-prplx/ex.git
+```
+
+Many systems already ship an `ex` command that starts a vi-style line editor. Check `command -v ex` before opening a file. To use this editor by default with a standard Cargo installation, put Cargo first in your shell's `PATH`:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+ex --version
+```
+
+To keep the system command as the default, run `~/.cargo/bin/ex` directly instead.
+
+```sh
+ex                          # Empty buffer
+ex .                        # Current directory, focused on the explorer
+ex src/main.rs Cargo.toml   # Two tabs
+ex -- -notes.txt            # A filename starting with a dash
+```
+
+From a local checkout, run `cargo run --release --locked -- .` without installing.
+
+## Shortcuts
+
+| Task | Keys |
+| :--- | :--- |
+| Command palette | `F1` or `Ctrl+K` |
+| Find a file / search across files | `Ctrl+P` / `Ctrl+J` |
+| Show or hide explorer / switch focus | `Ctrl+B` / `Ctrl+E` |
+| New file / open a path | `Ctrl+N` / `Ctrl+O` |
+| Save / save as | `Ctrl+S` / `F2` |
+| Previous / next tab | `Alt+←` / `Alt+→` |
+| Find / next match / previous match | `Ctrl+F` / `F3` / `Shift+F3` |
+| Replace all in this file / go to line | `Ctrl+R` / `Ctrl+G` |
+| Select line / duplicate selection or line | `Ctrl+L` / `Ctrl+D` |
+| Move lines / toggle line comment | `Alt+↑` or `Alt+↓` / `Ctrl+/` |
+| Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
+| Git changes / refresh explorer and Git | `F9` / `F5` |
+| Close tab / quit | `Ctrl+W` / `Ctrl+Q` |
+
+Project search matches literal text, ignores case and shows up to 250 results. Press `Enter` to open a match and `Alt+B` to jump back. You can also click tabs, drag to select text and scrub through a file on the minimap.
+
+`Ctrl+C`, `Ctrl+X` and `Ctrl+V` use macOS `pbcopy` and `pbpaste`. Without a selection, copy and cut act on the current line. Terminal paste also works through bracketed paste.
+
+## Language servers
+
+Syntax highlighting works out of the box. For code navigation and diagnostics, install the server for your language and make sure its executable is on `PATH`. Open the project root with `ex .` so the server gets the right workspace.
+
+| Language | Executable | Example install |
+| :--- | :--- | :--- |
+| Rust | `rust-analyzer` | `rustup component add rust-analyzer` |
+| Python | `pyright-langserver` | `npm i -g pyright` |
+| JavaScript, TypeScript, JSX, TSX | `typescript-language-server` | `npm i -g typescript typescript-language-server` |
+| Go | `gopls` | `go install golang.org/x/tools/gopls@latest` |
+| Shell | `bash-language-server` | `npm i -g bash-language-server` |
+| HTML, CSS, JSON | `vscode-html-language-server`, `vscode-css-language-server`, `vscode-json-language-server` | `npm i -g vscode-langservers-extracted` |
+| C, C++ | `clangd` | [LLVM](https://clangd.llvm.org/installation) |
+| Swift | `sourcekit-lsp` | [Swift toolchain](https://www.swift.org/install/) |
+| Lua | `lua-language-server` | [LuaLS](https://github.com/LuaLS/lua-language-server/releases) |
+
+Try `F12` on a function call to open its definition, `Shift+F12` to find references and `Alt+B` to return. Available actions depend on the server.
+
+| Task | Keys |
+| :--- | :--- |
+| Suggestions / hover information | `Ctrl+Space` / `F4` |
+| File symbols / problems | `F6` / `F8` |
+| Format document | `Alt+F` |
+
+If a server was installed while ex was open, run `Restart Language Servers` from `F1`. If you changed `PATH`, restart ex from the updated shell.
+
+## Appearance
+
+Press `F10` to cycle through **Dark+**, **Tokyo Night** (pictured) and **Catppuccin Mocha**. `F7` toggles the minimap and `F11` switches to Zen mode.
+
+Use a true-color terminal and select a [Nerd Font](https://www.nerdfonts.com/) in its settings. If icons appear as squares, run `Toggle Nerd Font Icons` from `F1`. The same menu has `Toggle Render Whitespace`.
+
+Changes persist in `$XDG_CONFIG_HOME/ex/appearance.json`, or `~/.config/ex/appearance.json` by default. To reproduce the screenshot's settings:
+
+```json
+{
+  "theme": "TokyoNight",
+  "icons": true,
+  "minimap": true,
+  "whitespace": false
+}
+```
