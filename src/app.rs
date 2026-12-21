@@ -753,7 +753,7 @@ impl App {
         if self.dialog.is_some() {
             return self.dialog_key(k);
         }
-        if self.popup_key(k.code)? {
+        if self.popup_key(k)? {
             return Ok(());
         }
         let ctrl = k.modifiers.intersects(M::CONTROL | M::SUPER);
@@ -847,11 +847,16 @@ impl App {
                         shift,
                     ),
                     K::Enter => doc.newline(),
-                    K::Backspace | K::Delete => doc.delete(k.code == K::Delete, ctrl),
+                    K::Backspace | K::Delete => {
+                        doc.delete(k.code == K::Delete, ctrl);
+                        if !ctrl && k.code == K::Backspace {
+                            self.schedule_completion();
+                        }
+                    }
                     K::Tab | K::BackTab => doc.indent(shift || k.code == K::BackTab),
                     K::Char(c) if !alt && !c.is_control() => {
                         doc.type_char(c, syntax::language(doc.path.as_deref()) != "Plain Text");
-                        self.schedule_completion(c);
+                        self.schedule_completion();
                     }
                     K::Esc => doc.goto(doc.pos(), false),
                     _ => (),
@@ -875,6 +880,26 @@ impl App {
             return Ok(());
         }
         let down = m.kind == Mouse::Down(MouseButton::Left);
+        if let Some(Popup::Complete {
+            items, selected, ..
+        }) = &mut self.popup
+            && let Some((rect, from)) = self.view.choices
+            && rect.contains((m.column, m.row).into())
+        {
+            let key = match m.kind {
+                Mouse::ScrollDown => K::Down,
+                Mouse::ScrollUp => K::Up,
+                Mouse::Down(MouseButton::Left) => {
+                    *selected = (from + y - rect.y as usize).min(items.len() - 1);
+                    K::Tab
+                }
+                _ => return Ok(()),
+            };
+            return self.key(KeyEvent::new(key, M::NONE));
+        }
+        if matches!(m.kind, Mouse::ScrollDown | Mouse::ScrollUp) {
+            self.clear_assist();
+        }
         if down {
             self.dragging = false;
             self.clear_assist();

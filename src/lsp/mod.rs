@@ -1,7 +1,9 @@
+mod completion;
 mod data;
 mod transport;
 use crate::{document::Document, syntax};
-pub use data::{Diagnostic, Point, Suggestion, Target, edits, hover};
+pub use completion::Suggestion;
+pub use data::{Diagnostic, Point, Target, edits, hover};
 use data::{path, uri};
 use serde_json::{Value, json};
 use std::{
@@ -85,6 +87,7 @@ impl Request {
     }
 }
 struct Pending {
+    server: &'static str,
     id: u64,
     kind: Request,
     file: PathBuf,
@@ -182,7 +185,14 @@ impl Lsp {
             .map_or(&[], Vec::as_slice)
     }
     pub fn cancel(&mut self) {
-        self.pending = None;
+        if let Some(p) = self.pending.take()
+            && let Some(client) = &self.servers[p.server].client
+        {
+            client.send(
+                json!({"method":"$/cancelRequest","params":{"id":p.id}}),
+                None,
+            );
+        }
     }
     pub fn active(&self) -> bool {
         self.servers.values().any(|s| s.client.is_some())
@@ -264,6 +274,7 @@ impl Lsp {
         self.serial += 1;
         srv.client.as_ref().unwrap().send(json!({"id":self.serial,"method":format!("textDocument/{}",kind.method()),"params":params}),None);
         self.pending = Some(Pending {
+            server: name,
             id: self.serial,
             kind,
             file: file.clone(),

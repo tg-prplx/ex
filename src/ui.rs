@@ -136,7 +136,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     };
     let right = w - 1 - map - usize::from(map > 0);
     if app.follow {
-        scroll(&mut doc.top, row, height);
+        let margin = 3.min(height / 5);
+        let mut inner = doc.top + margin;
+        scroll(&mut inner, row, height - 2 * margin);
+        doc.top = inner.saturating_sub(margin);
         scroll(
             &mut doc.left,
             col,
@@ -360,7 +363,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     {
         let (x, y) = (text_x + col - doc.left, row - doc.top + start);
         if let Some(popup) = &app.popup {
-            overlay::assist(frame, popup, x, y, w, h, app.appearance.icons);
+            app.view.choices = overlay::assist(frame, popup, x, y, w, h, app.appearance.icons);
         }
         frame.set_cursor_position((x as u16, y as u16));
     }

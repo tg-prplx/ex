@@ -105,7 +105,7 @@ pub fn hover(value: &Value) -> String {
 }
 
 pub type Edit = (Range<usize>, String);
-fn range(doc: &Document, r: &Value) -> io::Result<Range<usize>> {
+pub(super) fn range(doc: &Document, r: &Value) -> io::Result<Range<usize>> {
     let at = |v: &Value| {
         Point::parse(v)
             .and_then(|p| p.offset(doc))
@@ -125,84 +125,6 @@ pub fn edits(doc: &Document, items: &Value) -> io::Result<Vec<Edit>> {
             Ok((range(doc, &edit["range"])?, text.to_owned()))
         })
         .collect()
-}
-
-pub struct Suggestion {
-    pub label: String,
-    pub detail: String,
-    pub kind: u8,
-    pub edits: Vec<Edit>,
-}
-impl Suggestion {
-    pub fn list(doc: &Document, value: &Value) -> Vec<Self> {
-        let mut start = doc.pos();
-        while start > doc.start(doc.row())
-            && (doc.text().char(start - 1) == '_' || doc.text().char(start - 1).is_alphanumeric())
-        {
-            start -= 1;
-        }
-        let prefix = doc
-            .text()
-            .slice(start..doc.pos())
-            .to_string()
-            .to_lowercase();
-        let mut items: Vec<_> = value
-            .get("items")
-            .unwrap_or(value)
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                let label = item["label"].as_str()?;
-                let filter = item["filterText"].as_str().unwrap_or(label).to_lowercase();
-                let mut chars = filter.chars();
-                if !prefix.chars().all(|c| chars.any(|f| f == c)) {
-                    return None;
-                }
-                let rank = (
-                    !filter.starts_with(&prefix),
-                    item["sortText"].as_str().unwrap_or(label),
-                );
-                Some((rank, item, label))
-            })
-            .collect();
-        items.sort_by_key(|(rank, ..)| *rank);
-        items
-            .into_iter()
-            .filter_map(|(_, item, label)| {
-                let edit = &item["textEdit"];
-                let region = if let Some(r) = edit.get("range").or_else(|| edit.get("replace")) {
-                    range(doc, r).ok()?
-                } else {
-                    start..doc.pos()
-                };
-                let text = if item["insertTextFormat"] == 2 {
-                    label
-                } else {
-                    edit["newText"]
-                        .as_str()
-                        .or_else(|| item["insertText"].as_str())
-                        .unwrap_or(label)
-                };
-                let mut changes = edits(doc, &item["additionalTextEdits"]).ok()?;
-                changes.push((region, text.to_owned()));
-                let kind = item["kind"].as_u64().unwrap_or_default() as u8;
-                Some(Self {
-                    label: label.trim().to_owned(),
-                    detail: item["detail"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .into(),
-                    kind,
-                    edits: changes,
-                })
-            })
-            .take(80)
-            .collect()
-    }
 }
 
 #[cfg(test)]

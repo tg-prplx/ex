@@ -85,6 +85,8 @@ pub struct Document {
     stamp: Option<(SystemTime, u64)>,
     state: State,
     preferred_col: Option<usize>,
+    tabstops: Vec<Range<usize>>,
+    paired_at: Option<(u64, usize)>,
     undo: VecDeque<State>,
     redo: Vec<State>,
     group: Option<Group>,
@@ -281,6 +283,8 @@ impl Document {
         self.goto(range.end, true);
     }
     pub fn goto(&mut self, pos: usize, extend: bool) {
+        self.tabstops.clear();
+        self.paired_at = None;
         self.group = None;
         self.preferred_col = None;
         self.state.cursor = pos;
@@ -343,6 +347,8 @@ impl Document {
         self.state.revision = self.revision;
     }
     pub fn history(&mut self, redo: bool) {
+        self.tabstops.clear();
+        self.paired_at = None;
         let next = if redo {
             self.redo.pop()
         } else {
@@ -365,6 +371,20 @@ impl Document {
             return;
         }
         let start = range.start;
+        let inserted = s.chars().count();
+        if self
+            .tabstops
+            .iter()
+            .any(|r| r.start < range.end && r.end > start)
+        {
+            self.tabstops.clear();
+        }
+        for r in &mut self.tabstops {
+            if r.start >= range.end {
+                r.start = r.start - range.len() + inserted;
+                r.end = r.end - range.len() + inserted;
+            }
+        }
         self.checkpoint(group, self.text().char_to_line(start));
         if !range.is_empty() {
             self.state.text.remove(range);
@@ -372,7 +392,7 @@ impl Document {
         if !s.is_empty() {
             self.state.text.insert(start, s);
         }
-        self.state.cursor = start + s.chars().count();
+        self.state.cursor = start + inserted;
         self.state.anchor = self.pos();
     }
     pub fn insert(&mut self, s: &str) {
@@ -415,6 +435,9 @@ impl Document {
                 let wrapped = format!("{c}{}{pair}", self.text().slice(sel.clone()));
                 self.insert(&wrapped);
                 self.select(sel.start + 1..sel.end + 1);
+                if sel.is_empty() {
+                    self.paired_at = Some((self.revision(), self.pos()));
+                }
                 return;
             }
         }
@@ -425,6 +448,10 @@ impl Document {
         let mut sel = self.selection();
         if !sel.is_empty() {
             self.insert("");
+            return;
+        }
+        if !forward && !word && self.paired_at == Some((self.revision(), self.pos())) {
+            self.replace(sel.start - 1..sel.end + 1, "", None);
             return;
         }
         if forward {
@@ -558,7 +585,25 @@ impl Document {
         }
         self.select(sel);
     }
+    pub fn set_tabstops(&mut self, stops: Vec<Range<usize>>) {
+        self.tabstops = stops;
+        self.next_tabstop();
+    }
+    pub fn in_snippet(&self) -> bool {
+        !self.tabstops.is_empty()
+    }
+    fn next_tabstop(&mut self) {
+        if let Some(range) = self.tabstops.pop() {
+            let rest = std::mem::take(&mut self.tabstops);
+            self.select(range);
+            self.tabstops = rest;
+        }
+    }
     pub fn indent(&mut self, outdent: bool) {
+        if !outdent && self.in_snippet() {
+            self.next_tabstop();
+            return;
+        }
         let sel = self.selection();
         if !outdent && sel.is_empty() {
             self.insert(&"    "[..TAB - self.col() % TAB]);

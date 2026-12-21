@@ -20,6 +20,18 @@ fn graphemes_tabs_and_crlf_are_single_steps() {
 }
 
 #[test]
+fn backspace_only_removes_the_just_inserted_pair() {
+    let mut doc = Document::default();
+    doc.type_char('(', true);
+    doc.delete(false, false);
+    assert_eq!(doc.text(), "");
+    doc.history(false);
+    assert_eq!(doc.text(), "()");
+    doc.delete(false, false);
+    assert_eq!(doc.text(), ")");
+}
+
+#[test]
 fn undo_restores_selection_after_typing_over_match() {
     let mut doc = Document::default();
     doc.insert("let answer = 42;");

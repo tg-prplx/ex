@@ -7,6 +7,7 @@ pub enum Popup {
     Complete {
         items: Vec<Suggestion>,
         selected: usize,
+        explicit: bool,
     },
     Hover {
         text: String,
@@ -43,9 +44,12 @@ impl App {
             && self.dialog.is_none()
             && !self.focus
         {
-            self.message.clear();
+            if kind != Request::Auto {
+                self.message.clear();
+            }
             if let Err(e) = result.and_then(|data| self.response(kind, data))
                 && kind != Request::Auto
+                && !(kind == Request::Completion && self.popup.is_some())
             {
                 self.message = e.to_string();
                 self.error = true;
@@ -53,33 +57,64 @@ impl App {
         }
         if self
             .completion_due
-            .is_some_and(|t| t.elapsed() >= Duration::from_millis(220))
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(85))
         {
             self.completion_due = None;
-            if self.dialog.is_none() && !self.focus && self.popup.is_none() {
-                let _ = self.lsp.request(&self.docs[self.active], Request::Auto);
+            if self.dialog.is_none() && !self.focus {
+                self.complete(false);
+                redraw |= self.popup.is_some();
             }
         }
         redraw
     }
-    pub(super) fn schedule_completion(&mut self, c: char) {
-        if c == '.'
-            || c == ':'
-            || c == '_'
-            || c.is_alphanumeric()
-                && self.doc().pos() >= 2
-                && self
-                    .doc()
-                    .text()
-                    .char(self.doc().pos() - 2)
-                    .is_alphanumeric()
-        {
+    pub(super) fn schedule_completion(&mut self) {
+        let doc = &self.docs[self.active];
+        if doc.in_snippet() {
+            return;
+        }
+        let mut chars = doc.text().chars_at(doc.pos());
+        let Some(last) = chars.prev() else { return };
+        let prev = chars.prev();
+        let member = last == '.' || (last == ':' && prev == Some(':'));
+        let word = (last == '_' || last.is_alphanumeric())
+            && prev.is_some_and(|c| c == '_' || c.is_alphanumeric() || matches!(c, '.' | ':'));
+        if member || word || self.popup.is_some() {
             self.completion_due = Some(Instant::now());
+        }
+    }
+    fn complete(&mut self, manual: bool) {
+        let doc = &self.docs[self.active];
+        let kind = if manual {
+            Request::Completion
+        } else {
+            Request::Auto
+        };
+        let pending = self.lsp.request(doc, kind).is_ok();
+        if self.popup.is_none() {
+            let items = Suggestion::local(doc, manual);
+            if !items.is_empty() {
+                self.popup = Some(Popup::Complete {
+                    items,
+                    selected: 0,
+                    explicit: manual,
+                });
+            } else if manual {
+                self.message = if pending {
+                    "Language server…"
+                } else {
+                    "No completions"
+                }
+                .into();
+            }
         }
     }
     pub(super) fn ask_server(&mut self, kind: Request) -> io::Result<()> {
         let doc = &self.docs[self.active];
         self.lsp.ensure(doc, &self.tree.root);
+        if kind == Request::Completion {
+            self.complete(true);
+            return Ok(());
+        }
         self.lsp.request(doc, kind)?;
         self.message = "Language server…".into();
         Ok(())
@@ -89,9 +124,10 @@ impl App {
         self.lsp.cancel();
         self.popup = None;
     }
-    pub(super) fn popup_key(&mut self, code: K) -> io::Result<bool> {
+    pub(super) fn popup_key(&mut self, key: KeyEvent) -> io::Result<bool> {
         self.completion_due = None;
         self.lsp.cancel();
+        let code = key.code;
         let Some(mut popup) = self.popup.take() else {
             return Ok(false);
         };
@@ -99,14 +135,37 @@ impl App {
             return Ok(true);
         }
         match &mut popup {
-            Popup::Complete { items, selected } => match code {
-                K::Down | K::Up => {
-                    *selected =
-                        (*selected + if code == K::Up { items.len() - 1 } else { 1 }) % items.len()
+            Popup::Complete {
+                items,
+                selected,
+                explicit,
+            } => match code {
+                K::Down | K::Up | K::PageDown | K::PageUp if key.modifiers.is_empty() => {
+                    *explicit = true;
+                    *selected = match code {
+                        K::Up => (*selected + items.len() - 1) % items.len(),
+                        K::Down => (*selected + 1) % items.len(),
+                        K::PageUp => selected.saturating_sub(8),
+                        _ => (*selected + 8).min(items.len() - 1),
+                    };
                 }
-                K::Tab | K::Enter => {
-                    self.edit()
-                        .apply_edits(items.swap_remove(*selected).edits)?;
+                K::Tab | K::Enter if key.modifiers.is_empty() && (code == K::Tab || *explicit) => {
+                    items.swap_remove(*selected).accept(self.edit())?;
+                    return Ok(true);
+                }
+                K::Char(c)
+                    if (c == '_' || c.is_alphanumeric())
+                        && !key.modifiers.intersects(M::CONTROL | M::ALT | M::SUPER)
+                        && self.doc().selection().is_empty() =>
+                {
+                    let doc = self.edit();
+                    doc.type_char(c, false);
+                    Suggestion::refine(items, doc);
+                    *selected = 0;
+                    if !items.is_empty() {
+                        self.popup = Some(popup);
+                    }
+                    self.schedule_completion();
                     return Ok(true);
                 }
                 _ => return Ok(false),
@@ -187,8 +246,14 @@ impl App {
             Request::Auto | Request::Completion => {
                 let items = Suggestion::list(self.doc(), &value);
                 if !items.is_empty() {
-                    self.popup = Some(Popup::Complete { items, selected: 0 });
-                } else if kind == Request::Completion {
+                    let explicit = kind == Request::Completion
+                        || matches!(self.popup, Some(Popup::Complete { explicit: true, .. }));
+                    self.popup = Some(Popup::Complete {
+                        items,
+                        selected: 0,
+                        explicit,
+                    });
+                } else if kind == Request::Completion && self.popup.is_none() {
                     self.message = "No completions".into();
                 }
             }

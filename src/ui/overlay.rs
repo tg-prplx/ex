@@ -213,9 +213,20 @@ pub(super) fn assist(
     w: usize,
     h: usize,
     nerd: bool,
-) {
+) -> Option<(Rect, usize)> {
     let (title, width, rows) = match popup {
-        Popup::Complete { items, .. } => ("Suggestions", (w - 2).min(52), items.len().min(8)),
+        Popup::Complete { items, .. } => {
+            let widest = items
+                .iter()
+                .map(|item| item.label.width() + item.detail.width().min(24) + 10)
+                .max()
+                .unwrap_or(0);
+            (
+                "Suggestions",
+                (w - 2).min(widest.clamp(38, 64)),
+                items.len().min(8),
+            )
+        }
         Popup::Hover { text, .. } => {
             let width = (w - 2).min(72);
             let lines = text
@@ -229,20 +240,44 @@ pub(super) fn assist(
     let below = h - y - 2;
     let height = (rows + 2).min(above.max(below));
     if height < 3 {
-        return;
+        return None;
     }
     let left = x.saturating_sub(2).min(w - width - 1);
     let top = if below >= height { y + 1 } else { y - height };
     let area = Rect::new(left as u16, top as u16, width as u16, height as u16);
     panel(frame, area, title, ACCENT);
     match popup {
-        Popup::Complete { items, selected } => {
+        Popup::Complete {
+            items,
+            selected,
+            explicit,
+        } => {
             let buf = frame.buffer_mut();
             let from = (selected + 1).saturating_sub(height - 2);
+            let count = format!(" {}/{} ", selected + 1, items.len());
+            if width >= 28 {
+                put(
+                    buf,
+                    left + width - count.len() - 2,
+                    top,
+                    count.len(),
+                    &count,
+                    fg(TEAL),
+                );
+            }
+            let hint = if *explicit {
+                " Tab/Enter accept · Esc close "
+            } else {
+                " Tab accept · Esc close "
+            };
+            if hint.width() + 4 <= width {
+                put(buf, left + 2, top + height - 1, width - 4, hint, fg(MUTED));
+            }
             for (i, item) in items.iter().skip(from).take(height - 2).enumerate() {
                 let line = top + i + 1;
                 if i + from == *selected {
                     fill(buf, left + 1, line, width - 2, ACTIVE);
+                    put(buf, left + 1, line, 1, "▎", fg(ACCENT));
                 }
                 let (icon, color) = icons::completion(item.kind, nerd);
                 put(buf, left + 2, line, 2, icon, fg(color));
@@ -261,6 +296,10 @@ pub(super) fn assist(
                     );
                 }
             }
+            Some((
+                Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2),
+                from,
+            ))
         }
         Popup::Hover { text, scroll } => {
             let body = Rect::new(
@@ -276,6 +315,7 @@ pub(super) fn assist(
                     .scroll((*scroll as u16, 0)),
                 body,
             );
+            None
         }
     }
 }

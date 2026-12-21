@@ -70,6 +70,16 @@ Syntax highlighting works out of the box. For code navigation and diagnostics, i
 | Swift | `sourcekit-lsp` | [Swift toolchain](https://www.swift.org/install/) |
 | Lua | `lua-language-server` | [LuaLS](https://github.com/LuaLS/lua-language-server/releases) |
 
+### Completion
+
+After two letters, ex suggests nearby words even without a server. `Ctrl+Space` opens suggestions on demand. Server results take priority when available.
+
+- Keep typing to filter. Use arrows, `PageUp` / `PageDown` or the mouse wheel to browse.
+- Press `Tab` or click to accept. `Enter` inserts a newline unless you explicitly opened the list or navigated it. `Esc` dismisses it.
+- In a snippet, type over the selected argument and press `Tab` to move to the next numbered placeholder.
+
+### Navigation
+
 Try `F12` on a function call to open its definition, `Shift+F12` to find references and `Alt+B` to return. Available actions depend on the server.
 
 | Task | Keys |

@@ -108,7 +108,7 @@ impl Client {
                 "textDocument":{
                     "synchronization":{"didSave":true},
                     "hover":{"contentFormat":["plaintext","markdown"]},
-                    "completion":{"completionItem":{"snippetSupport":false,"documentationFormat":["plaintext"]}},
+                    "completion":{"completionItem":{"snippetSupport":true,"insertReplaceSupport":true,"preselectSupport":true,"documentationFormat":["plaintext"]}},
                     "documentSymbol":{"hierarchicalDocumentSymbolSupport":true},
                     "publishDiagnostics":{"versionSupport":true}
                 }
