@@ -78,6 +78,12 @@ After two letters, ex suggests nearby words even without a server. `Ctrl+Space` 
 - Press `Tab` or click to accept. `Enter` inserts a newline unless you explicitly opened the list or navigated it. `Esc` dismisses it.
 - In a snippet, type over the selected argument and press `Tab` to move to the next numbered placeholder.
 
+### Optional inline AI (Apple Silicon)
+
+Run `sh scripts/install-wisp.sh` with [uv](https://docs.astral.sh/uv/) installed, then restart ex. The installer downloads [Wisp Coder 110M](https://huggingface.co/philipjohnbasile/wisp-coder-110m) (201 MB of weights) and an isolated MLX environment under `~/.local/share/ex/wisp`. No LM Studio, API key or listening server. The editor runs inference offline in a child process.
+
+After a pause, suggestions appear in gray. `Tab` accepts the suggestion, `Esc` cancels it, and `Alt+\` requests one explicitly. The regular completion menu takes priority. Use `F1` → `Toggle AI Completion` to unload or re-enable Wisp. The first suggestion takes longer while the model loads.
+
 ### Navigation
 
 Try `F12` on a function call to open its definition, `Shift+F12` to find references and `Alt+B` to return. Available actions depend on the server.

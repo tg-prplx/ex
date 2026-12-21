@@ -22,6 +22,7 @@ pub struct Appearance {
     pub icons: bool,
     pub minimap: bool,
     pub whitespace: bool,
+    pub ai: bool,
 }
 impl Default for Appearance {
     fn default() -> Self {
@@ -30,6 +31,7 @@ impl Default for Appearance {
             icons: true,
             minimap: true,
             whitespace: false,
+            ai: crate::inline::installed(),
         }
     }
 }

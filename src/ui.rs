@@ -171,6 +171,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     chrome::status(buf, app, w, h, row, col);
     let doc = app.doc();
+    let cursor_col = col;
     let pair = app.view.syntax.pair(doc.pos());
     let theme = app.appearance.theme;
     let query = app
@@ -179,11 +180,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .filter(|d| matches!(d.kind, Kind::Search | Kind::Pattern))
         .map_or("", |d| d.input.as_str());
     let issues = app.lsp.diagnostics(doc);
+    let ghost = &app.inline.text;
+    let extra = ghost.bytes().filter(|&b| b == b'\n').count();
     for (dy, line) in (doc.top..doc.text().len_lines())
         .take(if welcome { 0 } else { height })
         .enumerate()
     {
-        let y = dy + start;
+        let y = dy + start + if line > row { extra } else { 0 };
+        if y >= start + height {
+            break;
+        }
         let first = issues.partition_point(|d| d.start.row < line);
         let issue = issues.get(first).filter(|d| d.start.row == line);
         let current = line == row;
@@ -316,7 +322,48 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 buf[(x as u16, y as u16)].set_symbol(glyph).set_style(style);
             }
         }
-        if let Some(d) = issue
+        if current && !ghost.is_empty() && cursor_col >= doc.left {
+            let x = text_x + cursor_col - doc.left;
+            let style = fg(MUTED).add_modifier(Modifier::ITALIC);
+            let mut end_x = x;
+            for (i, part) in ghost.split('\n').enumerate() {
+                if y + i >= start + height {
+                    break;
+                }
+                let mut at = if i == 0 { x } else { text_x };
+                for col in at..right {
+                    buf[(col as u16, (y + i) as u16)]
+                        .set_symbol(" ")
+                        .set_style(fg(FG).bg(LINE));
+                }
+                for g in part.graphemes(true) {
+                    let n = width(g, at - text_x);
+                    if at + n > right {
+                        at = right;
+                        break;
+                    }
+                    if g != "\t" {
+                        put(buf, at, y + i, n, g, style);
+                    }
+                    at += n;
+                }
+                end_x = at;
+            }
+            if y + extra < start + height && end_x < right {
+                let suffix = doc
+                    .text()
+                    .slice(doc.pos()..doc.start(row) + slice.len_chars());
+                let visible = suffix.slice(..suffix.len_chars().min(right - end_x));
+                put(
+                    buf,
+                    end_x,
+                    y + extra,
+                    right - end_x,
+                    &as_str(visible),
+                    fg(FG),
+                );
+            }
+        } else if let Some(d) = issue
             && col >= doc.left
         {
             let at = text_x + col - doc.left + 4;

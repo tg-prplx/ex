@@ -2,6 +2,7 @@ mod app;
 mod document;
 mod explorer;
 mod git;
+mod inline;
 mod lsp;
 mod search;
 mod syntax;

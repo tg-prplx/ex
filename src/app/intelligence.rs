@@ -22,6 +22,7 @@ impl App {
             || self.lsp.active()
             || self.git.busy()
             || self.completion_due.is_some()
+            || self.inline.waiting()
             || self.searcher.as_ref().is_some_and(Search::busy)
     }
     pub fn tick(&mut self) -> bool {
@@ -65,12 +66,29 @@ impl App {
                 redraw |= self.popup.is_some();
             }
         }
+        if self.popup.is_some() || self.dialog.is_some() || self.focus {
+            self.inline.cancel();
+        } else if self.inline.waiting() {
+            match self.inline.tick(&self.docs[self.active]) {
+                Ok(changed) => redraw |= changed,
+                Err(err) => {
+                    self.appearance.ai = false;
+                    self.inline = crate::inline::Inline::default();
+                    self.message = format!("AI disabled: {err}");
+                    self.error = true;
+                    redraw = true;
+                }
+            }
+        }
         redraw
     }
     pub(super) fn schedule_completion(&mut self) {
         let doc = &self.docs[self.active];
         if doc.in_snippet() {
             return;
+        }
+        if self.appearance.ai && self.popup.is_none() {
+            self.inline.schedule(false);
         }
         let mut chars = doc.text().chars_at(doc.pos());
         let Some(last) = chars.prev() else { return };
@@ -120,6 +138,7 @@ impl App {
         Ok(())
     }
     pub(super) fn clear_assist(&mut self) {
+        self.inline.cancel();
         self.completion_due = None;
         self.lsp.cancel();
         self.popup = None;
@@ -128,7 +147,21 @@ impl App {
         self.completion_due = None;
         self.lsp.cancel();
         let code = key.code;
+        if self.popup.is_none()
+            && !self.inline.text.is_empty()
+            && code == K::Tab
+            && key.modifiers.is_empty()
+        {
+            let text = std::mem::take(&mut self.inline.text);
+            self.edit().paste(&text);
+            return Ok(true);
+        }
+        let dismiss = code == K::Esc && (!self.inline.text.is_empty() || self.inline.waiting());
+        self.inline.cancel();
         let Some(mut popup) = self.popup.take() else {
+            if dismiss {
+                return Ok(true);
+            }
             return Ok(false);
         };
         if code == K::Esc {

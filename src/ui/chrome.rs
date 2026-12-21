@@ -483,12 +483,16 @@ pub(super) fn status(buf: &mut Buffer, app: &mut App, w: usize, h: usize, row: u
         );
         x += status.width() + 2;
     }
-    let help = if app.focus {
+    let help = if !app.inline.text.is_empty() {
+        "Wisp  Tab accept  Esc dismiss"
+    } else if app.inline.generating() {
+        "Wisp…"
+    } else if app.focus {
         "Enter Open   Ctrl+E Editor"
     } else {
         "^S Save   ^Q Quit"
     };
-    if x + help.len() < limit {
-        put(buf, x, y, help.len(), help, fg(MUTED));
+    if x + help.width() < limit {
+        put(buf, x, y, help.width(), help, fg(MUTED));
     }
 }

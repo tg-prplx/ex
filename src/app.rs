@@ -60,6 +60,8 @@ pub enum Action {
     Icons,
     MinimapToggle,
     Whitespace,
+    ToggleAi,
+    TriggerAi,
     Palette,
     LspRequest(Request),
     Restart,
@@ -74,6 +76,8 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
         "Trigger Suggestions",
         "Ctrl+Space",
     ),
+    (TriggerAi, "AI: Suggest Inline", "Alt+\\"),
+    (ToggleAi, "Toggle AI Completion", ""),
     (LspRequest(Request::Hover), "Show Hover", "F4"),
     (LspRequest(Request::Definition), "Go to Definition", "F12"),
     (
@@ -266,6 +270,7 @@ pub struct App {
     pub lsp: Lsp,
     pub git: Git,
     pub popup: Option<Popup>,
+    pub inline: crate::inline::Inline,
     pub zen: bool,
     pub appearance: Appearance,
     pub searcher: Option<Search>,
@@ -283,6 +288,7 @@ impl App {
             git: Git::new(&root),
             lsp: Lsp::default(),
             popup: None,
+            inline: crate::inline::Inline::default(),
             zen: false,
             appearance: Appearance::load()?,
             searcher: None,
@@ -475,6 +481,31 @@ impl App {
                 self.message = "Restarting language servers".into();
             }
             Zen => self.zen = !self.zen,
+            ToggleAi => {
+                if !self.appearance.ai && !crate::inline::installed() {
+                    return Err(io::Error::other("Install Wisp: sh scripts/install-wisp.sh"));
+                }
+                self.inline = crate::inline::Inline::default();
+                self.appearance.ai = !self.appearance.ai;
+                self.appearance.save()?;
+                self.message = if self.appearance.ai {
+                    "Wisp: on"
+                } else {
+                    "Wisp: off"
+                }
+                .into();
+            }
+            TriggerAi => {
+                if !self.appearance.ai {
+                    return Err(io::Error::other("F1: Toggle AI Completion"));
+                }
+                if !self.doc().selection().is_empty() || self.doc().in_snippet() {
+                    return Err(io::Error::other(
+                        "Finish the snippet or clear the selection first",
+                    ));
+                }
+                self.inline.schedule(true);
+            }
             Theme | Icons | MinimapToggle | Whitespace => {
                 let prefs = &mut self.appearance;
                 self.message = match action {
@@ -779,6 +810,7 @@ impl App {
             K::F(11) => Zen,
             K::F(12) if shift => LspRequest(Request::References),
             K::F(12) => LspRequest(Request::Definition),
+            K::Char('\\') if alt => TriggerAi,
             K::Char('b') if alt => Back,
             K::Char('f') if alt => LspRequest(Request::Format),
             K::Null => LspRequest(Request::Completion),
@@ -846,7 +878,12 @@ impl App {
                         },
                         shift,
                     ),
-                    K::Enter => doc.newline(),
+                    K::Enter => {
+                        doc.newline();
+                        if self.appearance.ai {
+                            self.inline.schedule(false);
+                        }
+                    }
                     K::Backspace | K::Delete => {
                         doc.delete(k.code == K::Delete, ctrl);
                         if !ctrl && k.code == K::Backspace {
@@ -880,6 +917,8 @@ impl App {
             return Ok(());
         }
         let down = m.kind == Mouse::Down(MouseButton::Left);
+        // The extra preview rows are not part of the document.
+        let preview_rows = self.inline.text.bytes().filter(|&b| b == b'\n').count();
         if let Some(Popup::Complete {
             items, selected, ..
         }) = &mut self.popup
@@ -961,7 +1000,13 @@ impl App {
             {
                 self.focus = false;
                 self.dragging = true;
-                let row = self.doc().top + y - start;
+                let mut row = self.doc().top + y - start;
+                if preview_rows != 0 && row > self.doc().row() {
+                    if row <= self.doc().row() + preview_rows {
+                        return Ok(());
+                    }
+                    row -= preview_rows;
+                }
                 let pos = self
                     .doc()
                     .at(row, x.saturating_sub(view.text_x) + self.doc().left);
