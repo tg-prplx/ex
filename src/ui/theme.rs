@@ -2,7 +2,7 @@ use super::*;
 use crate::syntax::Role;
 use serde::{Deserialize, Serialize};
 use std::{
-    env, fs,
+    fs,
     io::{self, Write},
     path::PathBuf,
 };
@@ -37,12 +37,9 @@ impl Default for Appearance {
 }
 impl Appearance {
     fn path() -> io::Result<PathBuf> {
-        let config = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::home_dir().map(|p| p.join(".config")))
+        let config = crate::platform::config_dir()
             .ok_or_else(|| io::Error::other("Missing config directory"))?;
-        Ok(config.join("ex/appearance.json"))
+        Ok(config.join("appearance.json"))
     }
     pub fn load() -> io::Result<Self> {
         match fs::read(Self::path()?) {

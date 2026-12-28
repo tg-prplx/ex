@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 crossterm = "0.28.1"
+dunce = "1"
 ignore = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -16,8 +17,18 @@ url = "2"
 ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 tempfile = "3"
+trash = "5.4.2"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [profile.release]
 strip = true

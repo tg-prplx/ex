@@ -3,8 +3,11 @@ mod document;
 mod explorer;
 mod git;
 mod inline;
+mod input;
 mod lsp;
+mod platform;
 mod search;
+mod session;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -25,30 +28,75 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{
     env,
     io::{self, IsTerminal},
+    panic,
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::Duration,
 };
 
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
 struct Session;
+impl Session {
+    fn start() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        // From here on a failure must undo whatever was already changed.
+        ACTIVE.store(true, Ordering::Release);
+        let session = Self;
+        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+        // crossterm rejects the first on Windows and never reports the second there.
+        if cfg!(not(windows)) {
+            execute!(
+                io::stdout(),
+                EnableBracketedPaste,
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )?;
+        }
+        execute!(io::stdout(), SetCursorStyle::SteadyBar)?;
+        Ok(session)
+    }
+}
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = execute!(
-            io::stdout(),
-            PopKeyboardEnhancementFlags,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            SetCursorStyle::DefaultUserShape,
-            Show,
-            LeaveAlternateScreen
-        );
-        let _ = terminal::disable_raw_mode();
+        restore();
     }
+}
+
+// Every step runs even if another fails.
+fn restore() {
+    if !ACTIVE.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    if cfg!(not(windows)) {
+        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+        let _ = execute!(io::stdout(), DisableBracketedPaste);
+    }
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), SetCursorStyle::DefaultUserShape);
+    let _ = execute!(io::stdout(), Show);
+    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    let _ = terminal::disable_raw_mode();
+}
+
+// Leave the alternate screen first, or the message disappears with it. A panic
+// in a worker thread does not end the editor.
+fn show_panics() {
+    let main = thread::current().id();
+    let hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        if thread::current().id() == main {
+            restore();
+        }
+        hook(info);
+    }));
 }
 
 fn run() -> io::Result<()> {
     let mut paths = Vec::new();
     let mut root = None;
     let mut flags = true;
+    let mut tabs = true;
     for arg in env::args_os().skip(1) {
         if flags && arg == "--" {
             flags = false;
@@ -56,13 +104,17 @@ fn run() -> io::Result<()> {
         }
         if flags && (arg == "--help" || arg == "-h") {
             println!(
-                "ex [directory] [files…]\n\nF1 commands   Ctrl+P files   Ctrl+J search project   Ctrl+S save   Ctrl+Q quit\nF4 hover   F6 symbols   F8 problems   F12 definition   Ctrl+Space complete"
+                "ex [--no-session] [directory] [files…]\n\n--no-session   do not restore or save open tabs\n\nF1 commands   Ctrl+P files   Ctrl+J search project   Ctrl+S save   Ctrl+Q quit\nF4 hover   F6 symbols   F8 problems   F12 definition   Ctrl+Space complete"
             );
             return Ok(());
         }
         if flags && arg == "--version" {
             println!("ex {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
+        }
+        if flags && arg == "--no-session" {
+            tabs = false;
+            continue;
         }
         let path = PathBuf::from(arg);
         if path.is_dir() {
@@ -71,7 +123,7 @@ fn run() -> io::Result<()> {
                     "Only one workspace directory is supported",
                 ));
             }
-            root = Some(path.canonicalize()?);
+            root = Some(platform::canonicalize(&path)?);
         } else {
             paths.push(path);
         }
@@ -87,20 +139,15 @@ fn run() -> io::Result<()> {
                 .first()
                 .and_then(|p| std::path::absolute(p).ok())
                 .filter(|p| !p.starts_with(&cwd))
-                .and_then(|p| p.parent()?.canonicalize().ok())
+                .and_then(|p| platform::canonicalize(p.parent()?).ok())
         })
-        .unwrap_or(cwd);
+        .unwrap_or_else(|| platform::canonicalize(&cwd).unwrap_or(cwd));
+    let explicit = !paths.is_empty();
     let mut app = App::new(root, paths, directory)?;
-    terminal::enable_raw_mode()?;
-    let _session = Session;
-    execute!(
-        io::stdout(),
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        EnableBracketedPaste,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
-        SetCursorStyle::SteadyBar
-    )?;
+    app.attach(session::state_dir(), explicit, tabs);
+    show_panics();
+    let _session = Session::start()?;
+    let mut input = input::Reader::default();
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut redraw = true;
     while !app.done {
@@ -108,20 +155,14 @@ fn run() -> io::Result<()> {
             term.draw(|frame| ui::draw(frame, &mut app))?;
         }
         redraw = false;
-        while app.waiting()
-            && !event::poll(Duration::from_millis(if app.view.syntax.busy() {
-                8
-            } else {
-                32
-            }))?
-        {
+        while !input.poll(app.idle())? {
             if app.tick() {
                 term.draw(|frame| ui::draw(frame, &mut app))?;
             }
         }
         // Drain bursts without an artificial frame delay on individual keystrokes.
         for _ in 0..128 {
-            let result = match event::read()? {
+            let result = match input.read()? {
                 Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
                 Event::Mouse(m) if m.kind != event::MouseEventKind::Moved => app.mouse(m),
                 Event::Paste(s) => {
@@ -134,7 +175,7 @@ fn run() -> io::Result<()> {
                     break;
                 }
                 _ => {
-                    if !event::poll(Duration::ZERO)? {
+                    if !input.poll(Duration::ZERO)? {
                         break;
                     }
                     continue;
@@ -145,7 +186,7 @@ fn run() -> io::Result<()> {
                 app.message = e.to_string();
                 app.error = true;
             }
-            if app.done || !event::poll(Duration::ZERO)? {
+            if app.done || !input.poll(Duration::ZERO)? {
                 break;
             }
         }

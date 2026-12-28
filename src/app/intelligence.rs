@@ -27,6 +27,7 @@ impl App {
     }
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.git.poll();
+        redraw |= self.tick_files();
         redraw |= self.view.syntax.poll();
         if self.indexing() {
             self.poll_files();

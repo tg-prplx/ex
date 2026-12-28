@@ -1,3 +1,5 @@
+mod disk;
+pub use disk::{Change, Disk, Place, Stamp};
 use std::{
     borrow::Cow,
     collections::VecDeque,
@@ -7,6 +9,11 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+mod find;
+mod lines;
+pub use find::{Matcher, Options};
+pub use lines::Indent;
 
 use ropey::{Rope, RopeBuilder, RopeSlice};
 use tempfile::NamedTempFile;
@@ -66,6 +73,7 @@ struct State {
     text: Rope,
     cursor: usize,
     anchor: usize,
+    crlf: bool,
     revision: u64,
 }
 
@@ -81,7 +89,9 @@ pub struct Document {
     pub top: usize,
     pub left: usize,
     pub crlf: bool,
+    pub unit: Indent,
     pub reparse_from: usize,
+    pub disk: Disk,
     stamp: Option<(SystemTime, u64)>,
     state: State,
     preferred_col: Option<usize>,
@@ -95,11 +105,11 @@ pub struct Document {
 }
 
 pub fn resolve(path: &Path) -> io::Result<PathBuf> {
-    match path.canonicalize() {
+    match crate::platform::canonicalize(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
             let path = std::path::absolute(path)?;
             match (path.parent(), path.file_name()) {
-                (Some(dir), Some(name)) => Ok(dir.canonicalize()?.join(name)),
+                (Some(dir), Some(name)) => Ok(crate::platform::canonicalize(dir)?.join(name)),
                 _ => Err(e),
             }
         }
@@ -123,6 +133,7 @@ impl Document {
                 doc.stamp = Some(stamp(&meta)?);
                 let first = text.line(0);
                 doc.crlf = first.len_chars() >= 2 && first.slice(first.len_chars() - 2..) == "\r\n";
+                doc.unit = Indent::detect(&text);
                 doc.state.text = text;
             }
             Ok(_) => return Err(io::Error::other("Not a regular file")),
@@ -172,9 +183,16 @@ impl Document {
         } else {
             tmp.persist_noclobber(&path)?
         };
-        self.stamp = Some(stamp(&file.metadata()?)?);
+        self.stamp = Some(stamp(&if cfg!(windows) {
+            // The time is only final once the written handle is closed.
+            drop(file);
+            fs::metadata(&path)?
+        } else {
+            file.metadata()?
+        })?);
         self.path = Some(path);
         self.saved = self.state.revision;
+        self.disk.settle();
         self.group = None;
         Ok(())
     }
@@ -334,6 +352,7 @@ impl Document {
     // Rope clones share all unmodified nodes; an undo entry is a snapshot, not a file copy.
     fn checkpoint(&mut self, group: Option<Group>, first_row: usize) {
         self.reparse_from = self.reparse_from.min(first_row);
+        self.state.crlf = self.crlf;
         if group.is_none() || group != self.group {
             if self.undo.len() == 512 {
                 self.undo.pop_front();
@@ -356,7 +375,9 @@ impl Document {
         };
         if let Some(next) = next {
             self.reparse_from = 0;
+            self.state.crlf = self.crlf;
             let old = std::mem::replace(&mut self.state, next);
+            self.crlf = self.state.crlf;
             if redo {
                 self.undo.push_back(old);
             } else {
@@ -474,11 +495,8 @@ impl Document {
         let right = self.text().get_char(sel.end);
         let mut line = format!("{}{indent}", self.eol());
         if matches!(left, Some('{' | '[' | '(' | ':')) {
-            line.push_str(if indent.starts_with('\t') {
-                "\t"
-            } else {
-                "    "
-            });
+            let tabs = indent.starts_with('\t') || (indent.is_empty() && self.unit.tabs);
+            line.push_str(&Indent { tabs, ..self.unit }.text());
         }
         let pos = sel.start + line.chars().count();
         if matches!(
@@ -606,9 +624,14 @@ impl Document {
         }
         let sel = self.selection();
         if !outdent && sel.is_empty() {
-            self.insert(&"    "[..TAB - self.col() % TAB]);
+            let mut unit = self.unit.text();
+            if !self.unit.tabs {
+                unit.truncate(self.unit.width - self.col() % self.unit.width);
+            }
+            self.insert(&unit);
             return;
         }
+        let unit = self.unit.text();
         let (first, last) = self.selected_rows();
         let mut updated = sel;
         let mut changed = false;
@@ -620,12 +643,12 @@ impl Document {
                 } else {
                     self.line(row)
                         .chars()
-                        .take(TAB)
+                        .take(self.unit.width)
                         .take_while(|&c| c == ' ')
                         .count()
                 }
             } else {
-                TAB
+                unit.len()
             };
             if n == 0 {
                 continue;
@@ -637,7 +660,7 @@ impl Document {
             if outdent {
                 self.state.text.remove(at..at + n);
             } else {
-                self.state.text.insert(at, "    ");
+                self.state.text.insert(at, &unit);
             }
             for pos in [&mut updated.start, &mut updated.end] {
                 if *pos >= at {
@@ -650,94 +673,5 @@ impl Document {
             }
         }
         self.select(updated);
-    }
-
-    pub fn find(&mut self, query: &str, backwards: bool) -> bool {
-        if query.is_empty() {
-            return false;
-        }
-        let sel = self.selection();
-        let pattern = Pattern::new(query);
-        let found = if backwards {
-            pattern
-                .positions(self.text().slice(..sel.start))
-                .last()
-                .or_else(|| pattern.positions(self.text().slice(..)).last())
-        } else {
-            pattern
-                .positions(self.text().slice(sel.end..))
-                .next()
-                .map(|pos| pos + sel.end)
-                .or_else(|| pattern.positions(self.text().slice(..)).next())
-        };
-        if let Some(at) = found {
-            self.select(at..at + pattern.chars.len());
-            true
-        } else {
-            false
-        }
-    }
-    pub fn replace_all(&mut self, query: &str, value: &str) -> usize {
-        if query.is_empty() || query == value {
-            return 0;
-        }
-        let pattern = Pattern::new(query);
-        let mut builder = RopeBuilder::new();
-        let mut end = 0;
-        let mut count = 0;
-        let mut first = None;
-        for at in pattern.positions(self.text().slice(..)) {
-            first.get_or_insert(at);
-            for chunk in self.text().slice(end..at).chunks() {
-                builder.append(chunk);
-            }
-            builder.append(value);
-            end = at + pattern.chars.len();
-            count += 1;
-        }
-        if let Some(pos) = first {
-            for chunk in self.text().slice(end..).chunks() {
-                builder.append(chunk);
-            }
-            self.checkpoint(None, self.text().char_to_line(pos));
-            self.state.text = builder.finish();
-            self.goto(pos + value.chars().count(), false);
-        }
-        count
-    }
-}
-
-// Stream non-overlapping literal matches across chunk boundaries in linear time.
-struct Pattern {
-    chars: Vec<char>,
-    prefix: Vec<usize>,
-}
-impl Pattern {
-    fn new(query: &str) -> Self {
-        let chars: Vec<_> = query.chars().collect();
-        let mut prefix = vec![0; chars.len()];
-        for i in 1..chars.len() {
-            let mut j = prefix[i - 1];
-            while j > 0 && chars[i] != chars[j] {
-                j = prefix[j - 1];
-            }
-            prefix[i] = j + usize::from(chars[i] == chars[j]);
-        }
-        Self { chars, prefix }
-    }
-    fn positions<'a>(&'a self, text: RopeSlice<'a>) -> impl Iterator<Item = usize> + 'a {
-        let mut n = 0;
-        text.chars().enumerate().filter_map(move |(i, c)| {
-            while n > 0 && self.chars[n] != c {
-                n = self.prefix[n - 1];
-            }
-            n += usize::from(self.chars[n] == c);
-            if n == self.chars.len() {
-                n = 0;
-                Some(i + 1 - self.chars.len())
-            } else {
-                None
-            }
-        })
     }
 }

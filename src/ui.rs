@@ -1,6 +1,6 @@
 use crate::{
     app::{Action, App, COMMANDS, Kind, Popup},
-    document::{Document, as_str, width},
+    document::{Document, Matcher, as_str, width},
     syntax,
 };
 use ratatui::{
@@ -174,11 +174,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let cursor_col = col;
     let pair = app.view.syntax.pair(doc.pos());
     let theme = app.appearance.theme;
-    let query = app
+    let matcher = app
         .dialog
         .as_ref()
         .filter(|d| matches!(d.kind, Kind::Search | Kind::Pattern))
-        .map_or("", |d| d.input.as_str());
+        .and_then(|d| Matcher::new(&d.input, app.find).ok());
     let issues = app.lsp.diagnostics(doc);
     let ghost = &app.inline.text;
     let extra = ghost.bytes().filter(|&b| b == b'\n').count();
@@ -236,12 +236,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let tokens = app.view.syntax.tokens(line);
         let base = slice.char_to_byte(offset);
         let mut token = 0;
-        let mut matches = text.match_indices(query).filter(|(_, s)| !s.is_empty());
-        let mut hit = if query.is_empty() {
-            None
-        } else {
-            matches.next()
-        };
+        // Give the matcher some context when a long line is cut off on the left.
+        let context = offset.min(256);
+        let mut matches = matcher
+            .as_ref()
+            .map_or(Vec::new(), |m| {
+                m.highlights(&as_str(slice.slice(offset - context..end)))
+            })
+            .into_iter()
+            .map(|r| r.start.saturating_sub(context)..r.end.saturating_sub(context));
+        let mut hit = matches.next();
         let mut pos = doc.start(line) + offset;
         let sel = doc.selection();
         let mut col = offset;
@@ -272,10 +276,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 token += 1;
                 token_style = theme.token(tokens.get(token).map_or(syntax::Role::Text, |t| t.role));
             }
-            while hit.is_some_and(|(at, s)| at + s.len() <= byte) {
+            while hit.as_ref().is_some_and(|r| r.end <= byte) {
                 hit = matches.next();
             }
-            let highlight = hit.is_some_and(|(at, _)| at <= byte);
+            let highlight = hit.as_ref().is_some_and(|r| r.start <= byte);
             let mut style = token_style;
             if paired {
                 style = style.bg(rgb(0x424d66)).add_modifier(BOLD);
@@ -307,7 +311,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
             if app.appearance.whitespace && !selected && matches!(g, " " | "\t") {
                 put(buf, x, y, 1, if g == "\t" { "→" } else { "·" }, fg(FAINT));
-            } else if indent && start % 4 == 0 && !selected {
+            } else if indent && start % doc.unit.width == 0 && !selected {
                 put(buf, x, y, 1, "│", fg(if current { FAINT } else { EDGE }));
             } else if g == "\t" {
                 if selected {

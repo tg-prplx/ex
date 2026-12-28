@@ -269,7 +269,7 @@ impl Lsp {
             params["context"] = json!({"includeDeclaration":true});
         }
         if kind == Request::Format {
-            params["options"] = json!({"tabSize":4,"insertSpaces":true});
+            params["options"] = json!({"tabSize":doc.unit.width,"insertSpaces":!doc.unit.tabs});
         }
         self.serial += 1;
         srv.client.as_ref().unwrap().send(json!({"id":self.serial,"method":format!("textDocument/{}",kind.method()),"params":params}),None);

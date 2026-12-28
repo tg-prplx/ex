@@ -133,7 +133,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &mut App, w: usize) {
         file.strip_prefix(&app.tree.root)
             .unwrap_or(file)
             .to_string_lossy()
-            .replace('/', if nerd { "  \u{eab6}  " } else { "  ›  " })
+            .replace(
+                std::path::MAIN_SEPARATOR,
+                if nerd { "  \u{eab6}  " } else { "  ›  " },
+            )
     } else {
         "Untitled".into()
     };
@@ -414,6 +417,10 @@ pub(super) fn status(buf: &mut Buffer, app: &mut App, w: usize, h: usize, row: u
     if w >= 68 {
         right.push_str(if doc.crlf { "  CRLF  " } else { "  LF  " });
     }
+    if w >= 84 {
+        right.push_str(&doc.unit.label());
+        right.push_str("  ");
+    }
     if w >= 108 {
         right.push_str("UTF-8   ");
     }
@@ -488,7 +495,7 @@ pub(super) fn status(buf: &mut Buffer, app: &mut App, w: usize, h: usize, row: u
     } else if app.inline.generating() {
         "Wisp…"
     } else if app.focus {
-        "Enter Open   Ctrl+E Editor"
+        "N New  R Rename  Del Delete  ^E Editor"
     } else {
         "^S Save   ^Q Quit"
     };

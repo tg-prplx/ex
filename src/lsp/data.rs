@@ -8,10 +8,12 @@ use std::{
 use url::Url;
 
 pub(super) fn uri(path: &Path) -> String {
-    Url::from_file_path(path).unwrap().to_string()
+    // Fails for relative paths and Windows device paths, which no server can open.
+    Url::from_file_path(path).map_or_else(|()| "file:///".into(), Into::into)
 }
 pub(super) fn path(value: &Value) -> Option<PathBuf> {
-    Url::parse(value.as_str()?).ok()?.to_file_path().ok()
+    let path = Url::parse(value.as_str()?).ok()?.to_file_path().ok()?;
+    Some(crate::platform::normalize(path))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -130,6 +132,31 @@ pub fn edits(doc: &Document, items: &Value) -> io::Result<Vec<Edit>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn server_uris_name_the_same_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::platform::canonicalize(dir.path())
+            .unwrap()
+            .join("a b #я.rs");
+        assert_eq!(path(&json!(uri(&file))), Some(file));
+        assert_eq!(uri(Path::new("relative")), "file:///");
+        assert_eq!(path(&json!("untitled:one")), None);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_uris_match_editor_paths() {
+        let file = PathBuf::from(r"C:\Users\x y\a.rs");
+        for text in [
+            "file:///c%3A/Users/x%20y/a.rs",
+            "file:///C:/Users/x%20y/a.rs",
+        ] {
+            let parsed = path(&json!(text)).unwrap();
+            assert_eq!(parsed.as_os_str(), file.as_os_str());
+        }
+        let share = PathBuf::from(r"\\server\share\a.rs");
+        assert_eq!(path(&json!(uri(&share))), Some(share));
+        assert_eq!(uri(Path::new(r"\\.\COM1")), "file:///");
+    }
     #[test]
     fn utf16_edits_handle_surrogates_and_crlf() {
         let mut doc = Document::default();

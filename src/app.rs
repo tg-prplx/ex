@@ -1,3 +1,5 @@
+mod editing;
+pub mod files;
 mod intelligence;
 use crate::{
     document::{Document, resolve},
@@ -15,9 +17,8 @@ use crossterm::event::{
 };
 pub use intelligence::Popup;
 use std::{
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -51,6 +52,17 @@ pub enum Action {
     Comment,
     MoveUp,
     MoveDown,
+    DeleteLine,
+    JoinLines,
+    SortLines,
+    TrimLines,
+    Uppercase,
+    Lowercase,
+    LineEndings,
+    Bracket,
+    FindCase,
+    FindWord,
+    FindRegex,
     Project,
     Changes,
     Problems,
@@ -65,6 +77,13 @@ pub enum Action {
     Palette,
     LspRequest(Request),
     Restart,
+    NewFile,
+    NewFolder,
+    RenameEntry,
+    DeleteEntry,
+    Reload,
+    Reopen,
+    Recent,
 }
 use Action::*;
 
@@ -98,6 +117,13 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Restart, "Restart Language Servers", ""),
     (Open, "Open or Create by Path", "Ctrl+O"),
     (New, "New Text File", "Ctrl+N"),
+    (Recent, "Open Recent…", "Alt+E"),
+    (Reopen, "Reopen Closed Tab", "Ctrl+T"),
+    (Reload, "Reload from Disk", ""),
+    (NewFile, "Explorer: New File…", "N"),
+    (NewFolder, "Explorer: New Folder…", "Shift+N"),
+    (RenameEntry, "Explorer: Rename…", "R"),
+    (DeleteEntry, "Explorer: Delete…", "Delete"),
     (Save, "Save", "Ctrl+S"),
     (SaveAs, "Save As…", "F2"),
     (Find, "Find", "Ctrl+F"),
@@ -121,6 +147,17 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Comment, "Toggle Line Comment", "Ctrl+/"),
     (MoveUp, "Move Line Up", "Alt+Up"),
     (MoveDown, "Move Line Down", "Alt+Down"),
+    (DeleteLine, "Delete Line", "Alt+K"),
+    (JoinLines, "Join Lines", "Alt+J"),
+    (SortLines, "Sort Selected Lines", ""),
+    (TrimLines, "Trim Trailing Whitespace", ""),
+    (Uppercase, "Uppercase Selection", ""),
+    (Lowercase, "Lowercase Selection", ""),
+    (LineEndings, "Toggle Line Endings LF/CRLF", ""),
+    (Bracket, "Go to Matching Bracket", "Alt+M"),
+    (FindCase, "Find: Toggle Match Case", ""),
+    (FindWord, "Find: Toggle Whole Word", ""),
+    (FindRegex, "Find: Toggle Regular Expression", ""),
     (Close, "Close Tab", "Ctrl+W"),
     (Quit, "Quit", "Ctrl+Q"),
 ];
@@ -145,6 +182,12 @@ pub enum Kind {
     LineNumber,
     Unsaved(After),
     Overwrite(PathBuf, After),
+    // Folder, and whether to create a folder in it.
+    Create(PathBuf, bool),
+    Rename(PathBuf),
+    Trash(PathBuf),
+    Reload,
+    Recent,
 }
 
 pub struct Dialog {
@@ -163,7 +206,10 @@ impl Dialog {
         self.files.len() + self.commands.len() + self.hits.len() + self.filtered.len()
     }
     pub fn confirm(&self) -> bool {
-        matches!(self.kind, Kind::Unsaved(_) | Kind::Overwrite(..))
+        matches!(
+            self.kind,
+            Kind::Unsaved(_) | Kind::Overwrite(..) | Kind::Trash(_) | Kind::Reload
+        )
     }
     fn update(&mut self, finder: Option<&Finder>) {
         if self.kind == Kind::Palette {
@@ -176,7 +222,7 @@ impl Dialog {
                         .then_some(i)
                 })
                 .collect();
-        } else if matches!(self.kind, Kind::Targets(_)) {
+        } else if matches!(self.kind, Kind::Targets(_) | Kind::Recent) {
             let query = self.input.to_lowercase();
             self.filtered = self
                 .targets
@@ -264,6 +310,7 @@ pub struct App {
     pub message: String,
     pub error: bool,
     pub query: String,
+    pub find: crate::document::Options,
     pub view: View,
     pub follow: bool,
     pub done: bool,
@@ -278,6 +325,8 @@ pub struct App {
     back: Vec<(PathBuf, Point)>,
     finder: Option<Finder>,
     dragging: bool,
+    clipboard: crate::platform::Clipboard,
+    files: files::Files,
 }
 
 impl App {
@@ -294,6 +343,7 @@ impl App {
             searcher: None,
             completion_due: None,
             back: Vec::new(),
+            files: files::Files::new(&root),
             tree: Explorer::new(root),
             sidebar: true,
             focus: false,
@@ -301,11 +351,13 @@ impl App {
             message: String::new(),
             error: false,
             query: String::new(),
+            find: Default::default(),
             view: View::default(),
             follow: true,
             done: false,
             finder: None,
             dragging: false,
+            clipboard: crate::platform::Clipboard::default(),
         };
         for path in paths {
             app.open(&path)
@@ -388,7 +440,8 @@ impl App {
             self.switch(i);
             return Ok(());
         }
-        let doc = Document::open(path)?;
+        let doc = Document::open(path.clone())?;
+        self.files.touch(&path);
         if self.doc().path.is_none() && !self.doc().dirty() && self.doc().len() == 0 {
             self.docs[self.active] = doc;
             self.switch(self.active);
@@ -426,6 +479,7 @@ impl App {
                 self.lsp.flush(&self.docs[self.active], true);
                 self.git.refresh();
                 self.tree.reveal(&path);
+                self.files.touch(&path);
                 self.message = format!("Saved {}", self.doc().name());
                 self.finish(after);
             }
@@ -436,9 +490,11 @@ impl App {
         if after == After::Stay {
             return;
         }
-        if let Some(file) = self.docs.remove(self.active).path {
-            self.lsp.close(&file);
+        let doc = self.docs.remove(self.active);
+        if let Some(file) = &doc.path {
+            self.lsp.close(file);
         }
+        self.retire(&doc);
         if after == After::Exit {
             if let Some(i) = self.docs.iter().position(Document::dirty) {
                 self.switch(i);
@@ -453,17 +509,11 @@ impl App {
             self.switch(self.active.min(self.docs.len() - 1));
         }
     }
-    fn search(&mut self, backwards: bool) {
-        if self.query.is_empty() {
-            self.prompt(Kind::Search);
-        } else if !self.docs[self.active].find(&self.query, backwards) {
-            self.message = "No matches".into();
-        } else {
-            self.message = "F3 next   Shift+F3 previous   Esc clear".into();
-        }
-    }
     fn run(&mut self, action: Action) -> io::Result<()> {
-        if !matches!(action, Focus | Toggle | Refresh) {
+        if !matches!(
+            action,
+            Focus | Toggle | Refresh | NewFile | NewFolder | RenameEntry | DeleteEntry
+        ) {
             self.focus = false;
         }
         match action {
@@ -472,6 +522,9 @@ impl App {
                 self.switch(self.docs.len() - 1);
             }
             Palette => self.prompt(Kind::Palette),
+            NewFile | NewFolder | RenameEntry | DeleteEntry | Reload | Reopen | Recent => {
+                self.run_files(action)?
+            }
             Project => self.prompt(Kind::Project),
             Changes => self.changes(),
             Problems => self.problems(),
@@ -483,7 +536,11 @@ impl App {
             Zen => self.zen = !self.zen,
             ToggleAi => {
                 if !self.appearance.ai && !crate::inline::installed() {
-                    return Err(io::Error::other("Install Wisp: sh scripts/install-wisp.sh"));
+                    return Err(io::Error::other(if crate::inline::SUPPORTED {
+                        "Install Wisp: sh scripts/install-wisp.sh"
+                    } else {
+                        "AI completion needs a Mac with Apple silicon"
+                    }));
                 }
                 self.inline = crate::inline::Inline::default();
                 self.appearance.ai = !self.appearance.ai;
@@ -559,6 +616,7 @@ impl App {
             Close if self.doc().dirty() => self.prompt(Kind::Unsaved(After::CloseTab)),
             Close => self.finish(After::CloseTab),
             Quit => {
+                self.remember_tabs();
                 if let Some(index) = self.docs.iter().position(Document::dirty) {
                     if !self.doc().dirty() {
                         self.switch(index);
@@ -585,7 +643,7 @@ impl App {
                 self.git.refresh();
             }
             Find => self.prompt(Kind::Search),
-            Again | Previous => self.search(action == Previous),
+            Again | Previous => self.search(action == Previous)?,
             Replace => self.prompt(Kind::Pattern),
             Go => self.prompt(Kind::LineNumber),
             Undo | Redo => self.edit().history(action == Redo),
@@ -599,6 +657,10 @@ impl App {
             }
             Duplicate => self.edit().duplicate(),
             MoveUp | MoveDown => self.edit().move_lines(action == MoveDown),
+            DeleteLine | JoinLines | SortLines | TrimLines | Uppercase | Lowercase
+            | LineEndings => self.edit_lines(action),
+            Bracket => self.matching_bracket(),
+            FindCase | FindWord | FindRegex => self.find_option(action),
             Comment => {
                 let marker = syntax::comment_marker(syntax::language(self.doc().path.as_deref()));
                 self.edit().comment(marker);
@@ -609,20 +671,8 @@ impl App {
                     sel = self.doc().line_range();
                 }
                 if !sel.is_empty() {
-                    let mut child = Command::new("pbcopy").stdin(Stdio::piped()).spawn()?;
-                    let mut pipe = child.stdin.take().unwrap();
-                    let result = self
-                        .doc()
-                        .text()
-                        .slice(sel.clone())
-                        .chunks()
-                        .try_for_each(|s| pipe.write_all(s.as_bytes()));
-                    drop(pipe);
-                    let status = child.wait()?;
-                    result?;
-                    if !status.success() {
-                        return Err(io::Error::other("Copy failed"));
-                    }
+                    let text = self.doc().text().slice(sel.clone()).to_string();
+                    self.clipboard.set(&text)?;
                     if action == Cut {
                         self.edit().select(sel);
                         self.edit().insert("");
@@ -630,7 +680,10 @@ impl App {
                     self.message = if action == Cut { "Cut" } else { "Copied" }.into();
                 }
             }
-            Paste => self.paste(&clipboard()?),
+            Paste => {
+                let text = self.clipboard.get()?;
+                self.paste(&text);
+            }
         }
         Ok(())
     }
@@ -666,9 +719,18 @@ impl App {
                     self.jump(&target.path, target.point)?;
                 }
             }
+            Kind::Recent => {
+                if let Some(&i) = dialog.filtered.get(dialog.selected) {
+                    self.open(&dialog.targets[i].path)?;
+                }
+            }
+            Kind::Create(..) | Kind::Rename(_) => self.submit_name(dialog.kind, s)?,
             Kind::Path | Kind::SavePath(_) if s.is_empty() => (),
             Kind::Path | Kind::SavePath(_) => {
-                let path = if let Some(rest) = s.strip_prefix("~/") {
+                let path = if let Some(rest) = s
+                    .strip_prefix("~/")
+                    .or_else(|| s.strip_prefix(r"~\").filter(|_| cfg!(windows)))
+                {
                     std::env::home_dir()
                         .ok_or_else(|| io::Error::other("No home directory"))?
                         .join(rest)
@@ -678,7 +740,7 @@ impl App {
                 if let Kind::SavePath(after) = dialog.kind {
                     self.save(Some(resolve(&path)?), after, false)?;
                 } else if path.is_dir() {
-                    self.tree = Explorer::new(path.canonicalize()?);
+                    self.tree = Explorer::new(crate::platform::canonicalize(&path)?);
                     self.git = Git::new(&self.tree.root);
                     self.lsp = Lsp::default();
                     self.zen = false;
@@ -690,18 +752,15 @@ impl App {
             }
             Kind::Search => {
                 if !s.is_empty() {
-                    self.query = s;
+                    self.set_query(Kind::Search, s)?;
                 }
-                self.search(false);
+                self.search(false)?;
             }
             Kind::Pattern if !s.is_empty() => {
-                self.query = s;
+                self.set_query(Kind::Pattern, s)?;
                 self.prompt(Kind::Replacement);
             }
-            Kind::Replacement => {
-                let count = self.docs[self.active].replace_all(&self.query, &s);
-                self.message = format!("Replaced {count} matches");
-            }
+            Kind::Replacement => self.replace_all(&s)?,
             Kind::LineNumber => {
                 let row = s
                     .trim()
@@ -740,13 +799,27 @@ impl App {
                 self.dismiss();
                 self.save(Some(path), after, true)?;
             }
-            (Kind::Unsaved(_) | Kind::Overwrite(..), _) => (),
+            (Kind::Trash(_) | Kind::Reload, K::Char('y' | 'Y')) => self.confirmed()?,
+            _ if dialog.confirm() => (),
+            (Kind::Search | Kind::Pattern, K::Char(c @ ('c' | 'w' | 'r')))
+                if k.modifiers.contains(M::ALT) && !k.modifiers.contains(M::CONTROL) =>
+            {
+                self.find_option(match c {
+                    'c' => FindCase,
+                    'w' => FindWord,
+                    _ => FindRegex,
+                });
+                self.message.clear();
+            }
             (_, K::Enter) => self.submit()?,
             (_, K::Up | K::Down | K::Tab) if dialog.len() > 0 => {
                 let n = dialog.len();
                 dialog.selected = (dialog.selected + if k.code == K::Up { n - 1 } else { 1 }) % n;
             }
-            (_, K::Char('v')) if k.modifiers.contains(M::CONTROL) => self.paste(&clipboard()?),
+            (_, K::Char('v')) if k.modifiers.contains(M::CONTROL) => {
+                let text = self.clipboard.get()?;
+                self.paste(&text);
+            }
             _ => {
                 dialog.key(k);
                 dialog.update(self.finder.as_ref());
@@ -778,6 +851,13 @@ impl App {
         Ok(())
     }
     pub fn key(&mut self, k: KeyEvent) -> io::Result<()> {
+        let mut k = crate::input::normalize(k, cfg!(windows));
+        // Answers and explorer commands are single letters, not text.
+        if let K::Char(c) = k.code
+            && self.dialog.as_ref().map_or(self.focus, Dialog::confirm)
+        {
+            k.code = K::Char(crate::input::latin(c));
+        }
         self.message.clear();
         self.error = false;
         self.follow = true;
@@ -812,6 +892,10 @@ impl App {
             K::F(12) => LspRequest(Request::Definition),
             K::Char('\\') if alt => TriggerAi,
             K::Char('b') if alt => Back,
+            K::Char('k') if alt => DeleteLine,
+            K::Char('j') if alt => JoinLines,
+            K::Char('m') if alt => Bracket,
+            K::Char('e') if alt => Recent,
             K::Char('f') if alt => LspRequest(Request::Format),
             K::Null => LspRequest(Request::Completion),
             K::Char('f' | 'F') if ctrl && shift => Project,
@@ -825,6 +909,7 @@ impl App {
                 's' if shift => SaveAs,
                 's' => Save,
                 'n' => New,
+                't' => Reopen,
                 'o' => Open,
                 'p' => Quick,
                 'j' => Project,
@@ -856,6 +941,10 @@ impl App {
                     K::Right => self.tree.right()?,
                     K::Enter => self.tree_open()?,
                     K::Esc | K::Tab => self.focus = false,
+                    K::Char('N') if !alt => self.run(NewFolder)?,
+                    K::Char('n') if !alt => self.run(if shift { NewFolder } else { NewFile })?,
+                    K::Char('r' | 'R') if !alt => self.run(RenameEntry)?,
+                    K::Delete => self.run(DeleteEntry)?,
                     _ => (),
                 }
                 return Ok(());
@@ -869,7 +958,8 @@ impl App {
                     K::Down => doc.vertical(1, shift),
                     K::PageUp => doc.vertical(-page, shift),
                     K::PageDown => doc.vertical(page, shift),
-                    K::Home => doc.goto(if ctrl { 0 } else { doc.start(doc.row()) }, shift),
+                    K::Home if ctrl => doc.goto(0, shift),
+                    K::Home => doc.home(shift),
                     K::End => doc.goto(
                         if ctrl {
                             doc.len()
@@ -1017,11 +1107,4 @@ impl App {
         }
         Ok(())
     }
-}
-fn clipboard() -> io::Result<String> {
-    let out = Command::new("pbpaste").output()?;
-    if !out.status.success() {
-        return Err(io::Error::other("Paste failed"));
-    }
-    String::from_utf8(out.stdout).map_err(io::Error::other)
 }

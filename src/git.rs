@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
@@ -131,7 +131,8 @@ fn collect(root: &Path) -> Snapshot {
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
+    let out = crate::platform::command("git", None)
+        .ok()?
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())

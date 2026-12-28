@@ -8,7 +8,7 @@ Open a project with `ex .`, press <kbd>Ctrl</kbd>+<kbd>P</kbd> to find a file, t
 
 ## Install
 
-Use a current [stable Rust toolchain](https://rustup.rs/) and a C compiler. On macOS, the Xcode Command Line Tools provide the compiler.
+Use a current [stable Rust toolchain](https://rustup.rs/) and a C compiler. On macOS, the Xcode Command Line Tools provide the compiler. On Windows, install the Visual Studio Build Tools with the C++ workload that rustup offers, and run ex in [Windows Terminal](https://aka.ms/terminal).
 
 ```sh
 cargo install --locked --git https://github.com/tg-prplx/ex.git
@@ -21,6 +21,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 ex --version
 ```
 
+On Windows there is usually no conflict: rustup adds Cargo's directory to `PATH`, so `ex` works in a new terminal.
+
 To keep the system command as the default, run `~/.cargo/bin/ex` directly instead.
 
 ```sh
@@ -28,6 +30,7 @@ ex                          # Empty buffer
 ex .                        # Current directory, focused on the explorer
 ex src/main.rs Cargo.toml   # Two tabs
 ex -- -notes.txt            # A filename starting with a dash
+ex --no-session .           # Do not restore or save open tabs
 ```
 
 From a local checkout, run `cargo run --release --locked -- .` without installing.
@@ -46,13 +49,29 @@ From a local checkout, run `cargo run --release --locked -- .` without installin
 | Replace all in this file / go to line | `Ctrl+R` / `Ctrl+G` |
 | Select line / duplicate selection or line | `Ctrl+L` / `Ctrl+D` |
 | Move lines / toggle line comment | `Alt+↑` or `Alt+↓` / `Ctrl+/` |
+| Delete line / join lines / matching bracket | `Alt+K` / `Alt+J` / `Alt+M` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
 | Git changes / refresh explorer and Git | `F9` / `F5` |
 | Close tab / quit | `Ctrl+W` / `Ctrl+Q` |
+| Reopen closed tab / open recent file | `Ctrl+T` / `Alt+E` |
 
 Project search matches literal text, ignores case and shows up to 250 results. Press `Enter` to open a match and `Alt+B` to jump back. You can also click tabs, drag to select text and scrub through a file on the minimap.
 
-`Ctrl+C`, `Ctrl+X` and `Ctrl+V` use macOS `pbcopy` and `pbpaste`. Without a selection, copy and cut act on the current line. Terminal paste also works through bracketed paste.
+In the Find and Replace dialogs, `Alt+C` matches case, `Alt+W` matches whole words and `Alt+R` enables regular expressions. A regex replacement can use `$1`. `F1` also has commands to sort lines, trim trailing whitespace, change case and switch between LF and CRLF.
+
+`Ctrl+C`, `Ctrl+X` and `Ctrl+V` use the system clipboard. Without a selection, copy and cut act on the current line. Terminal paste also works through bracketed paste.
+
+Shortcuts with letters also work on a Russian keyboard layout.
+
+## Files and sessions
+
+With the explorer focused, `N` creates a file, `Shift+N` a folder, `R` renames and `Delete` moves the selected item to the system trash.
+
+- Starting ex without file names restores the tabs you had open in that directory.
+- If another program changes an open file, ex reloads it. Unsaved edits are never replaced; use `F1` → `Reload from Disk` to discard them.
+- Unsaved text is backed up a couple of seconds after you stop typing and comes back after a crash. Your file changes only when you save.
+
+Sessions, recent files and backups live in `$XDG_STATE_HOME/ex` or `~/.local/state/ex`, and in `%LOCALAPPDATA%\ex` on Windows.
 
 ## Language servers
 
@@ -102,7 +121,7 @@ Press `F10` to cycle through **Dark+**, **Tokyo Night** (pictured) and **Catppuc
 
 Use a true-color terminal and select a [Nerd Font](https://www.nerdfonts.com/) in its settings. If icons appear as squares, run `Toggle Nerd Font Icons` from `F1`. The same menu has `Toggle Render Whitespace`.
 
-Changes persist in `$XDG_CONFIG_HOME/ex/appearance.json`, or `~/.config/ex/appearance.json` by default. To reproduce the screenshot's settings:
+Changes persist in `$XDG_CONFIG_HOME/ex/appearance.json`, or `~/.config/ex/appearance.json` by default (`%APPDATA%\ex\appearance.json` on Windows). To reproduce the screenshot's settings:
 
 ```json
 {

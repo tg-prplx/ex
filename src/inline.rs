@@ -12,10 +12,14 @@ fn install_dir() -> Option<PathBuf> {
     std::env::home_dir().map(|dir| dir.join(".local/share/ex/wisp"))
 }
 
+/// Wisp runs on MLX, which needs Apple silicon.
+pub const SUPPORTED: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
 pub fn installed() -> bool {
-    install_dir().is_some_and(|dir| {
-        dir.join("model/model.safetensors").is_file() && dir.join("venv/bin/python").is_file()
-    })
+    SUPPORTED
+        && install_dir().is_some_and(|dir| {
+            dir.join("model/model.safetensors").is_file() && dir.join("venv/bin/python").is_file()
+        })
 }
 
 type Job = (u64, String, String);
@@ -27,6 +31,9 @@ struct Worker {
 
 impl Worker {
     fn start() -> io::Result<Self> {
+        if !SUPPORTED {
+            return Err(io::Error::other("Wisp needs a Mac with Apple silicon"));
+        }
         let dir = install_dir().ok_or_else(|| io::Error::other("Missing home directory"))?;
         let mut child = Command::new(dir.join("venv/bin/python"))
             .current_dir(dir)

@@ -523,6 +523,59 @@ impl Highlighter {
     }
 }
 
+fn partner(pairs: &[(usize, usize)], at: usize) -> Option<usize> {
+    pairs
+        .iter()
+        .find_map(|&(a, b)| (a == at).then_some(b).or((b == at).then_some(a)))
+}
+const PARSE_LINES: usize = 4000;
+const PARSE_BYTES: usize = 256 << 10;
+
+// Finds the partner of the bracket at or just before the cursor anywhere in the file. The
+// grammar tells code from strings and comments; plain text and large files count brackets.
+pub fn matching(doc: &Document, pos: usize) -> Option<usize> {
+    let text = doc.text();
+    let bracket = |at: usize| text.get_char(at).filter(|c| "()[]{}".contains(*c));
+    let (at, c) = [Some(pos), pos.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .find_map(|at| bracket(at).map(|c| (at, c)))?;
+    if let Some(path) = &doc.path
+        && language(Some(path)) != "Plain Text"
+        && text.len_lines() <= PARSE_LINES
+        && text.len_bytes() <= PARSE_BYTES
+    {
+        let job = Job {
+            id: 0,
+            path: path.clone(),
+            text: text.clone(),
+            rows: 0..text.len_lines(),
+            changed: 0,
+        };
+        if let Some(paint) = Engine::new().paint(&job, &AtomicU64::new(0))
+            && let Some(other) = partner(&paint.pairs, at)
+        {
+            return Some(other);
+        }
+    }
+    let i = "([{)]}".find(c)?;
+    let other = "([{)]}".as_bytes()[(i + 3) % 6] as char;
+    let mut chars = text.chars_at(if i < 3 { at } else { at + 1 });
+    let mut depth = 0;
+    for n in 0.. {
+        let next = if i < 3 { chars.next() } else { chars.prev() }?;
+        if next == c {
+            depth += 1;
+        } else if next == other {
+            depth -= 1;
+            if depth == 0 {
+                return Some(if i < 3 { at + n } else { at - n });
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +601,22 @@ mod tests {
             .find(|t| t.end > byte)
             .unwrap()
             .role
+    }
+    #[test]
+    fn matching_reaches_offscreen_brackets_and_ignores_literals() {
+        let mut doc = Document::default();
+        let text = format!("fn ю() {{\n{}    '}}';\n}}\n", "    a();\n".repeat(500));
+        doc.insert(&text);
+        let (open, close) = (7, text.chars().count() - 2);
+        doc.path = Some("a.rs".into());
+        assert_eq!(matching(&doc, open), Some(close));
+        assert_eq!(matching(&doc, close + 1), Some(open));
+        assert_eq!(matching(&doc, 1), None);
+        // Plain text just counts, so the quoted bracket closes the block.
+        doc.path = None;
+        assert_eq!(matching(&doc, open), Some(close - 4));
+        assert_eq!(matching(&doc, close), None);
+        assert_eq!(matching(&doc, 5), Some(4));
     }
     #[test]
     fn multiline_context_survives_scrolling_and_is_invalidated_by_edits() {

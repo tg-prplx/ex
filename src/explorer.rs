@@ -321,8 +321,7 @@ pub struct Finder {
 
 impl Finder {
     pub fn new(root: &Path) -> Self {
-        let root = root
-            .canonicalize()
+        let root = crate::platform::canonicalize(root)
             .unwrap_or_else(|_| normalize_path(&absolute_path(root)));
         let (tx, rx) = sync_channel::<Vec<PathBuf>>(CHANNEL_CAPACITY);
         let cancel = Arc::new(AtomicBool::new(false));

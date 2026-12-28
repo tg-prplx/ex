@@ -1,9 +1,10 @@
 use super::uri;
+use crate::platform;
 use ropey::Rope;
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -40,21 +41,14 @@ fn receive(input: &mut impl BufRead) -> io::Result<Value> {
     serde_json::from_slice(&data).map_err(io::Error::other)
 }
 
-fn executable(name: &str) -> PathBuf {
-    if let Some(home) = std::env::home_dir() {
-        let local = home
-            .join(".local/share/ex/servers/node_modules/.bin")
-            .join(name);
-        if local.is_file() {
-            return local;
-        }
-    }
-    name.into()
+fn command(name: &str) -> io::Result<Command> {
+    let local = std::env::home_dir().map(|p| p.join(".local/share/ex/servers/node_modules/.bin"));
+    platform::command(name, local.as_deref())
 }
 
 impl Client {
     pub fn spawn(name: &str, args: &[&str], root: &Path) -> io::Result<Self> {
-        let mut child = Command::new(executable(name))
+        let mut child = command(name)?
             .args(args)
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -123,6 +117,12 @@ impl Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
+        // Killing a .cmd shim leaves its node process running, so ask that to
+        // exit. Its input also closes, because this drops the queue.
+        if cfg!(windows) {
+            self.send(json!({"id":u64::MAX,"method":"shutdown"}), None);
+            self.send(json!({"method":"exit"}), None);
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

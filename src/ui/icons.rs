@@ -74,10 +74,17 @@ pub(super) fn file(path: Option<&Path>, icons: bool) -> (&'static str, Color) {
 pub(super) fn action(action: Action, icons: bool) -> (&'static str, Color) {
     use Action::*;
     let (glyph, plain, tint) = match action {
-        New => ("\u{ea7f}", "+", ACCENT),
+        New | NewFile => ("\u{ea7f}", "+", ACCENT),
+        NewFolder => ("\u{ea80}", "+", GOLD),
+        RenameEntry => ("\u{ea73}", "→", GOLD),
+        DeleteEntry => ("\u{ea81}", "×", RED),
+        Reload => ("\u{eb37}", "↻", TEAL),
+        Recent | Reopen => ("\u{ea82}", "↺", TEAL),
         Open => ("\u{eaf7}", "↗", GOLD),
         Quick => ("\u{ea94}", "/", TEAL),
-        Project | Find | Again | Previous => ("\u{ea6d}", "/", ACCENT),
+        Project | Find | Again | Previous | FindCase | FindWord | FindRegex => {
+            ("\u{ea6d}", "/", ACCENT)
+        }
         Palette => ("\u{ea85}", ">", TEAL),
         Changes => ("\u{ea68}", "±", LILAC),
         Problems => ("\u{ea87}", "!", RED),

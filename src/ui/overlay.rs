@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::files::label;
 
 fn panel(frame: &mut Frame, area: Rect, title: &str, color: Color) {
     let screen = frame.area();
@@ -47,23 +48,44 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
             "!",
             RED,
         ),
+        Kind::Create(folder, dir) => (
+            format!(
+                "New {} in {}",
+                if *dir { "folder" } else { "file" },
+                label(folder)
+            ),
+            "+",
+            ACCENT,
+        ),
+        Kind::Rename(path) => (format!("Rename {}", label(path)), "→", GOLD),
+        Kind::Trash(path) => (format!("Delete {}?", label(path)), "!", RED),
+        Kind::Reload => (format!("Discard edits to {}?", app.doc().name()), "!", RED),
+        Kind::Recent => ("Open Recent".into(), "/", TEAL),
     };
     let icon = if !nerd {
         icon
     } else {
         match d.kind {
-            Kind::Files | Kind::Project | Kind::Search | Kind::Pattern => "\u{ea6d}",
+            Kind::Files | Kind::Recent | Kind::Project | Kind::Search | Kind::Pattern => "\u{ea6d}",
             Kind::Palette => "\u{ea85}",
             Kind::Targets(_) => "\u{eb86}",
             Kind::SavePath(_) => "\u{eb4b}",
             Kind::Path => "\u{eaf7}",
+            Kind::Create(_, dir) => {
+                if dir {
+                    "\u{ea80}"
+                } else {
+                    "\u{ea7f}"
+                }
+            }
+            Kind::Rename(_) => "\u{ea73}",
             Kind::LineNumber => "\u{ea94}",
             _ => icon,
         }
     };
     let list = matches!(
         d.kind,
-        Kind::Palette | Kind::Files | Kind::Project | Kind::Targets(_)
+        Kind::Palette | Kind::Files | Kind::Project | Kind::Targets(_) | Kind::Recent
     );
     let footer = list && h >= 10;
     let rows = if list {
@@ -73,7 +95,8 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
     };
     let width = (w - 4).min(if list { 76 } else { 60 });
     let x = (w - width) / 2;
-    let total = rows + 3 + usize::from(footer);
+    let finding = matches!(d.kind, Kind::Search | Kind::Pattern);
+    let total = rows + 3 + usize::from(footer || finding);
     let y = if h >= total + 4 { 2 } else { 1 };
     panel(
         frame,
@@ -84,11 +107,13 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
     let buf = frame.buffer_mut();
     let inside = width - 4;
     if d.confirm() {
-        let keys = match (matches!(d.kind, Kind::Unsaved(_)), inside < 38) {
-            (true, false) => "[S] Save   [D] Discard   [Esc] Cancel",
-            (true, true) => "S Save D Discard",
-            (false, false) => "[Y] Overwrite   [Esc] Cancel",
-            (false, true) => "Y Yes  Esc No",
+        let keys = match (&d.kind, inside < 38) {
+            (Kind::Unsaved(_), false) => "[S] Save   [D] Discard   [Esc] Cancel",
+            (Kind::Unsaved(_), true) => "S Save D Discard",
+            (Kind::Trash(_), false) => "[Y] Move to Trash   [Esc] Cancel",
+            (Kind::Reload, false) => "[Y] Reload from Disk   [Esc] Cancel",
+            (_, false) => "[Y] Overwrite   [Esc] Cancel",
+            (_, true) => "Y Yes  Esc No",
         };
         put(buf, x + 2, y + 1, inside, keys, fg(WHITE));
         return;
@@ -154,6 +179,8 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
                 let file = t.path.file_name().unwrap_or_default().to_string_lossy();
                 let location = if matches!(d.kind, Kind::Targets("Git changes")) {
                     String::new()
+                } else if d.kind == Kind::Recent {
+                    label(t.path.parent().unwrap_or(&t.path))
                 } else {
                     format!("{}:{}", file, t.point.row + 1)
                 };
@@ -175,6 +202,51 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
                 key.width(),
                 &key,
                 fg(if selected { WHITE } else { MUTED }),
+            );
+        }
+    }
+    if finding {
+        let line = y + 2;
+        fill(buf, x + 1, line, width - 2, PANEL);
+        let mut at = x + 2;
+        for (on, name, key) in [
+            (app.find.case, "Case", "Alt+C"),
+            (app.find.word, "Word", "Alt+W"),
+            (app.find.regex, "Regex", "Alt+R"),
+        ] {
+            let label = format!("[{}] {name}", if on { "x" } else { " " });
+            // Narrow terminals only have room for the state.
+            let label = if inside >= 52 {
+                format!("{label} {key}")
+            } else if inside >= 27 {
+                label
+            } else {
+                format!("{}{}", if on { "+" } else { "-" }, name)
+            };
+            let max = (x + 2 + inside).saturating_sub(at);
+            put(
+                buf,
+                at,
+                line,
+                max,
+                &label,
+                fg(if on { color } else { MUTED }),
+            );
+            at += label.width() + if inside >= 52 { 2 } else { 1 };
+        }
+        if app.find.regex
+            && !d.input.is_empty()
+            && let Err(e) = Matcher::new(&d.input, app.find)
+        {
+            fill(buf, x + 1, line, width - 2, PANEL);
+            put(buf, x + 2, line, inside, &" ".repeat(inside), fg(RED));
+            put(
+                buf,
+                x + 2,
+                line,
+                inside,
+                &fit(&e.to_string(), inside),
+                fg(RED),
             );
         }
     }

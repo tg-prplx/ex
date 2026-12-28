@@ -1,5 +1,23 @@
-use crate::document::{Document, resolve};
+use crate::document::{Document, Matcher, Options, resolve};
 use std::{fs, io};
+
+#[test]
+fn single_letter_answers_follow_the_physical_key() {
+    use crate::app::App;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().into(), vec![], false).unwrap();
+    let mut press = |c, modifiers| app.key(KeyEvent::new(KeyCode::Char(c), modifiers)).unwrap();
+    press('ы', KeyModifiers::NONE);
+    press('ц', KeyModifiers::CONTROL);
+    press('в', KeyModifiers::NONE);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.doc().text(), "");
+}
+
+fn literal(query: &str) -> Matcher {
+    Matcher::new(query, Options::default()).unwrap()
+}
 
 #[test]
 fn graphemes_tabs_and_crlf_are_single_steps() {
@@ -35,7 +53,7 @@ fn backspace_only_removes_the_just_inserted_pair() {
 fn undo_restores_selection_after_typing_over_match() {
     let mut doc = Document::default();
     doc.insert("let answer = 42;");
-    assert!(doc.find("answer", false));
+    assert!(doc.find(&literal("answer"), false).is_some());
     for c in "value".chars() {
         doc.type_char(c, true);
     }
@@ -73,8 +91,15 @@ fn external_changes_are_not_silently_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file");
     fs::write(&path, "one\r\ntwo").unwrap();
-    let link = dir.path().join("link");
-    std::os::unix::fs::symlink(&path, &link).unwrap();
+    // Creating symlinks on Windows needs a privilege.
+    #[cfg(unix)]
+    let link = {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let link = path.clone();
     let target = resolve(&link).unwrap();
     let mut doc = Document::open(target.clone()).unwrap();
     doc.goto(doc.len(), false);
@@ -88,7 +113,7 @@ fn external_changes_are_not_silently_overwritten() {
     assert!(doc.dirty());
     assert_eq!(fs::read_to_string(&link).unwrap(), "external change");
     doc.save(target, true).unwrap();
-    assert!(link.is_symlink());
+    assert_eq!(link.is_symlink(), cfg!(unix));
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "one\r\ntwo\r\nthree\r\nfour"
@@ -101,11 +126,11 @@ fn search_wraps_and_bulk_replace_is_one_undo() {
     let prefix = "a".repeat(1800);
     let text = format!("{prefix}абабабв абабв");
     doc.insert(&text);
-    assert!(doc.find("абабв", false));
+    assert!(doc.find(&literal("абабв"), false).is_some());
     assert_eq!(doc.selection(), 1802..1807);
-    assert!(doc.find("абабв", true));
+    assert!(doc.find(&literal("абабв"), true).is_some());
     assert_eq!(doc.selection(), 1808..1813);
-    assert_eq!(doc.replace_all("абабв", "ю"), 2);
+    assert_eq!(doc.replace_all(&literal("абабв"), "ю"), 2);
     assert_eq!(doc.text().slice(1800..), "абю ю");
     doc.history(false);
     assert_eq!(doc.text(), text.as_str());
