@@ -84,6 +84,10 @@ pub enum Action {
     Reload,
     Reopen,
     Recent,
+    SaveAll,
+    NextChange,
+    PrevChange,
+    Revert,
 }
 use Action::*;
 
@@ -109,6 +113,10 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (LspRequest(Request::Format), "Format Document", "Alt+F"),
     (Problems, "Show Problems", "F8"),
     (Changes, "Git: Changed Files", "F9"),
+    (NextChange, "Git: Next Change", "Alt+N"),
+    (PrevChange, "Git: Previous Change", "Alt+P"),
+    (Revert, "Git: Revert Change at Cursor", ""),
+    (LspRequest(Request::Rename), "Rename Symbol…", "Shift+F2"),
     (Theme, "Cycle Color Theme", "F10"),
     (Icons, "Toggle Nerd Font Icons", ""),
     (MinimapToggle, "Toggle Minimap", "F7"),
@@ -126,6 +134,7 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (DeleteEntry, "Explorer: Delete…", "Delete"),
     (Save, "Save", "Ctrl+S"),
     (SaveAs, "Save As…", "F2"),
+    (SaveAll, "Save All", "Alt+S"),
     (Find, "Find", "Ctrl+F"),
     (Again, "Find Next", "F3"),
     (Previous, "Find Previous", "Shift+F3"),
@@ -188,6 +197,7 @@ pub enum Kind {
     Trash(PathBuf),
     Reload,
     Recent,
+    Symbol,
 }
 
 pub struct Dialog {
@@ -316,6 +326,7 @@ pub struct App {
     pub done: bool,
     pub lsp: Lsp,
     pub git: Git,
+    pub changes: crate::changes::Changes,
     pub popup: Option<Popup>,
     pub inline: crate::inline::Inline,
     pub zen: bool,
@@ -335,6 +346,7 @@ impl App {
             docs: vec![Document::default()],
             active: 0,
             git: Git::new(&root),
+            changes: Default::default(),
             lsp: Lsp::default(),
             popup: None,
             inline: crate::inline::Inline::default(),
@@ -528,6 +540,12 @@ impl App {
             Project => self.prompt(Kind::Project),
             Changes => self.changes(),
             Problems => self.problems(),
+            SaveAll => self.save_all()?,
+            NextChange | PrevChange => self.go_to_change(action == PrevChange),
+            Revert => {
+                self.changes.revert(&mut self.docs[self.active])?;
+                self.message = "Reverted to the Git version   Ctrl+Z undo".into();
+            }
             LspRequest(kind) => self.ask_server(kind)?,
             Restart => {
                 self.lsp = Lsp::default();
@@ -719,6 +737,11 @@ impl App {
                     self.jump(&target.path, target.point)?;
                 }
             }
+            Kind::Symbol if s.trim().is_empty() => (),
+            Kind::Symbol => {
+                self.lsp.rename(&self.docs[self.active], s.trim())?;
+                self.message = "Language server…".into();
+            }
             Kind::Recent => {
                 if let Some(&i) = dialog.filtered.get(dialog.selected) {
                     self.open(&dialog.targets[i].path)?;
@@ -877,6 +900,7 @@ impl App {
             return Ok(());
         }
         let action = match k.code {
+            K::F(2) if shift => LspRequest(Request::Rename),
             K::F(2) => SaveAs,
             K::F(3) if shift => Previous,
             K::F(3) => Again,
@@ -896,6 +920,9 @@ impl App {
             K::Char('j') if alt => JoinLines,
             K::Char('m') if alt => Bracket,
             K::Char('e') if alt => Recent,
+            K::Char('s') if alt => SaveAll,
+            K::Char('n') if alt => NextChange,
+            K::Char('p') if alt => PrevChange,
             K::Char('f') if alt => LspRequest(Request::Format),
             K::Null => LspRequest(Request::Completion),
             K::Char('f' | 'F') if ctrl && shift => Project,

@@ -1,5 +1,6 @@
 use crate::{
     app::{Action, App, COMMANDS, Kind, Popup},
+    changes::Mark,
     document::{Document, Matcher, as_str, width},
     syntax,
 };
@@ -219,6 +220,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             &format!("{:>width$}", line + 1, width = gutter - 4),
             fg(number),
         );
+        if let Some(mark) = app.changes.mark(doc, line) {
+            let (sign, color) = match mark {
+                Mark::Added => ("▎", TEAL),
+                Mark::Modified => ("▎", ACCENT),
+                Mark::Deleted => ("▔", RED),
+            };
+            put(buf, text_x - 2, y, 1, sign, fg(color));
+        }
         let slice = doc.line(line);
         // Bound highlighting and layout on minified sources to the viewport prefix.
         let offset = if doc.left > 1024

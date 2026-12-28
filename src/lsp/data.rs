@@ -129,6 +129,35 @@ pub fn edits(doc: &Document, items: &Value) -> io::Result<Vec<Edit>> {
         .collect()
 }
 
+// Edits per file. Creating, renaming or deleting files is refused as a whole.
+pub fn workspace_edit(value: &Value) -> io::Result<Vec<(PathBuf, Value)>> {
+    let mut files: Vec<(PathBuf, Value)> = Vec::new();
+    let mut add = |uri: &Value, edits: &Value| {
+        let file = path(uri).ok_or_else(|| io::Error::other("Unsupported file in server edit"))?;
+        let edits = edits
+            .as_array()
+            .ok_or_else(|| io::Error::other("Missing server edits"))?;
+        match files.iter_mut().find(|(p, _)| *p == file) {
+            Some((_, Value::Array(all))) => all.extend(edits.iter().cloned()),
+            _ => files.push((file, edits.clone().into())),
+        }
+        Ok::<_, io::Error>(())
+    };
+    if let Some(changes) = value["documentChanges"].as_array() {
+        for change in changes {
+            if change.get("kind").is_some() {
+                return Err(io::Error::other("The server wants to move files"));
+            }
+            add(&change["textDocument"]["uri"], &change["edits"])?;
+        }
+    } else if let Some(changes) = value["changes"].as_object() {
+        for (uri, edits) in changes {
+            add(&json!(uri), edits)?;
+        }
+    }
+    Ok(files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +185,21 @@ mod tests {
         let share = PathBuf::from(r"\\server\share\a.rs");
         assert_eq!(path(&json!(uri(&share))), Some(share));
         assert_eq!(uri(Path::new(r"\\.\COM1")), "file:///");
+    }
+    #[test]
+    fn workspace_edits_merge_files_and_refuse_file_operations() {
+        let file = tempfile::tempdir().unwrap().path().join("a.rs");
+        let uri = uri(&file);
+        let change = json!({"textDocument":{"uri":uri},"edits":[{"newText":"x"}]});
+        let both = json!({"documentChanges":[change, change]});
+        let files = workspace_edit(&both).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1.as_array().unwrap().len(), 2);
+        let mut changes = json!({"changes":{}});
+        changes["changes"][&uri] = json!([{"newText":"x"}]);
+        assert_eq!(workspace_edit(&changes).unwrap()[0].0, files[0].0);
+        assert!(workspace_edit(&json!({"documentChanges":[{"kind":"rename"}]})).is_err());
+        assert!(workspace_edit(&Value::Null).unwrap().is_empty());
     }
     #[test]
     fn utf16_edits_handle_surrogates_and_crlf() {

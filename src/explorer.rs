@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     ffi::OsStr,
     fs, io,
@@ -11,6 +11,7 @@ use std::{
         mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
     },
     thread,
+    time::SystemTime,
 };
 
 use ignore::WalkBuilder;
@@ -29,6 +30,7 @@ pub struct Explorer {
     pub rows: Vec<Entry>,
     pub selected: usize,
     pub top: usize,
+    times: HashMap<PathBuf, SystemTime>,
 }
 
 impl Explorer {
@@ -39,6 +41,7 @@ impl Explorer {
             rows: Vec::new(),
             selected: 0,
             top: 0,
+            times: HashMap::new(),
         };
         let _ = explorer.refresh();
         explorer
@@ -132,6 +135,21 @@ impl Explorer {
             .map(|entry| entry.path.clone())
             .collect();
         self.rebuild(&expanded, None)
+    }
+
+    // Whether entries appeared in or left a visible folder since the last call.
+    pub fn changed(&mut self) -> bool {
+        let folders = self.rows.iter().filter(|e| e.dir && e.expanded);
+        let times: HashMap<_, _> = std::iter::once(&self.root)
+            .chain(folders.map(|e| &e.path))
+            .filter_map(|p| Some((p.clone(), fs::metadata(p).ok()?.modified().ok()?)))
+            .collect();
+        let changed = self
+            .times
+            .iter()
+            .any(|(path, old)| times.get(path).is_some_and(|new| new != old));
+        self.times = times;
+        changed
     }
 
     pub fn move_by(&mut self, delta: isize) {

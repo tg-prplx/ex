@@ -208,6 +208,26 @@ impl Document {
         self.state.revision
     }
 
+    pub fn check_edits(&self, edits: &[(Range<usize>, String)]) -> io::Result<()> {
+        let mut ranges: Vec<_> = edits.iter().map(|(r, _)| r).collect();
+        ranges.sort_by_key(|r| (r.start, r.end));
+        let mut end = 0;
+        for r in ranges {
+            if r.start < end || r.start > r.end || r.end > self.len() {
+                return Err(io::Error::other("Invalid or overlapping text edits"));
+            }
+            end = r.end;
+        }
+        Ok(())
+    }
+    // The name around the cursor.
+    pub fn word(&self) -> String {
+        let name = |c: &char| *c == '_' || c.is_alphanumeric();
+        let before = self.text().chars_at(self.pos()).reversed();
+        let start = self.pos() - before.take_while(name).count();
+        self.text().chars_at(start).take_while(name).collect()
+    }
+
     // Server edits refer to one immutable snapshot. Validate the entire batch before
     // touching the buffer, then work backwards so offsets stay valid.
     pub fn apply_edits(&mut self, mut edits: Vec<(Range<usize>, String)>) -> io::Result<()> {
@@ -215,13 +235,7 @@ impl Document {
             return Ok(());
         }
         edits.sort_by_key(|(r, _)| (r.start, r.end));
-        let mut end = 0;
-        for (r, _) in &edits {
-            if r.start < end || r.start > r.end || r.end > self.len() {
-                return Err(io::Error::other("Invalid or overlapping text edits"));
-            }
-            end = r.end;
-        }
+        self.check_edits(&edits)?;
         self.checkpoint(None, self.text().char_to_line(edits[0].0.start));
         let mut pos = self.pos();
         for (range, text) in edits.into_iter().rev() {

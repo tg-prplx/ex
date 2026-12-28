@@ -154,7 +154,7 @@ impl App {
             Duration::from_millis(32)
         } else if self.docs.iter().any(|d| d.disk.edited.is_some()) {
             Duration::from_millis(250)
-        } else if self.docs.iter().any(|d| d.path.is_some()) {
+        } else if (self.sidebar && !self.zen) || self.docs.iter().any(|d| d.path.is_some()) {
             CHECK
         } else {
             Duration::from_secs(3600)
@@ -166,6 +166,11 @@ impl App {
         if self.files.checked.elapsed() >= CHECK && !confirming {
             self.files.checked = Instant::now();
             redraw |= self.check_disk();
+            if self.sidebar && !self.zen && self.tree.changed() {
+                let _ = self.tree.refresh();
+                self.git.refresh();
+                redraw = true;
+            }
         }
         redraw
     }
@@ -435,7 +440,7 @@ impl App {
         dialog.update(None);
     }
 
-    fn ask(&mut self, kind: Kind, input: String) {
+    pub(super) fn ask(&mut self, kind: Kind, input: String) {
         self.prompt(kind);
         let dialog = self.dialog.as_mut().unwrap();
         dialog.cursor = input.len();

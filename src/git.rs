@@ -12,6 +12,7 @@ pub struct Git {
     rx: Option<Receiver<Snapshot>>,
     pending: bool,
     snapshot: Snapshot,
+    serial: u64,
 }
 
 #[derive(Default)]
@@ -28,6 +29,7 @@ impl Git {
             root: root.to_owned(),
             pending: false,
             snapshot: Snapshot::default(),
+            serial: 0,
         };
         git.refresh();
         git
@@ -56,6 +58,7 @@ impl Git {
             Ok(snapshot) => {
                 self.rx = None;
                 self.snapshot = snapshot;
+                self.serial += 1;
                 if std::mem::take(&mut self.pending) {
                     self.refresh();
                 }
@@ -67,6 +70,11 @@ impl Git {
                 false
             }
         }
+    }
+
+    // Grows with every snapshot; zero until the first one arrives.
+    pub fn serial(&self) -> u64 {
+        self.serial
     }
 
     pub fn branch(&self) -> Option<&str> {

@@ -43,7 +43,7 @@ From a local checkout, run `cargo run --release --locked -- .` without installin
 | Find a file / search across files | `Ctrl+P` / `Ctrl+J` |
 | Show or hide explorer / switch focus | `Ctrl+B` / `Ctrl+E` |
 | New file / open a path | `Ctrl+N` / `Ctrl+O` |
-| Save / save as | `Ctrl+S` / `F2` |
+| Save / save as / save all | `Ctrl+S` / `F2` / `Alt+S` |
 | Previous / next tab | `Alt+←` / `Alt+→` |
 | Find / next match / previous match | `Ctrl+F` / `F3` / `Shift+F3` |
 | Replace all in this file / go to line | `Ctrl+R` / `Ctrl+G` |
@@ -52,6 +52,7 @@ From a local checkout, run `cargo run --release --locked -- .` without installin
 | Delete line / join lines / matching bracket | `Alt+K` / `Alt+J` / `Alt+M` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
 | Git changes / refresh explorer and Git | `F9` / `F5` |
+| Next / previous Git change in this file | `Alt+N` / `Alt+P` |
 | Close tab / quit | `Ctrl+W` / `Ctrl+Q` |
 | Reopen closed tab / open recent file | `Ctrl+T` / `Alt+E` |
 
@@ -60,6 +61,8 @@ Project search matches literal text, ignores case and shows up to 250 results. P
 In the Find and Replace dialogs, `Alt+C` matches case, `Alt+W` matches whole words and `Alt+R` enables regular expressions. A regex replacement can use `$1`. `F1` also has commands to sort lines, trim trailing whitespace, change case and switch between LF and CRLF.
 
 `Ctrl+C`, `Ctrl+X` and `Ctrl+V` use the system clipboard. Without a selection, copy and cut act on the current line. Terminal paste also works through bracketed paste.
+
+Marks beside the line numbers show lines that differ from the Git index. `F1` → `Git: Revert Change at Cursor` restores one change.
 
 Shortcuts with letters also work on a Russian keyboard layout.
 
@@ -111,7 +114,9 @@ Try `F12` on a function call to open its definition, `Shift+F12` to find referen
 | :--- | :--- |
 | Suggestions / hover information | `Ctrl+Space` / `F4` |
 | File symbols / problems | `F6` / `F8` |
-| Format document | `Alt+F` |
+| Format document / rename symbol | `Alt+F` / `Shift+F2` |
+
+Renaming a symbol opens every affected file as an unsaved tab. Check the result, then press `Alt+S`.
 
 If a server was installed while ex was open, run `Restart Language Servers` from `F1`. If you changed `PATH`, restart ex from the updated shell.
 

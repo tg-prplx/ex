@@ -73,6 +73,85 @@ impl App {
         };
         self.message = message.into();
     }
+    pub(super) fn go_to_change(&mut self, backwards: bool) {
+        let doc = &self.docs[self.active];
+        match self.changes.next(doc, backwards) {
+            Some(row) => {
+                let pos = doc.start(row);
+                self.edit().goto(pos, false);
+            }
+            None => self.message = "No Git changes in this file".into(),
+        }
+    }
+    pub(super) fn save_all(&mut self) -> io::Result<()> {
+        let mut saved = 0;
+        let mut failed = Vec::new();
+        for doc in self.docs.iter_mut().filter(|d| d.dirty()) {
+            // Untitled buffers need a name, so they stay as they are.
+            let Some(path) = doc.path.clone() else {
+                failed.push("Untitled needs a name (F2)".into());
+                continue;
+            };
+            match doc.save(path, false) {
+                Ok(()) => {
+                    saved += 1;
+                    self.lsp.flush(doc, true);
+                }
+                Err(e) => failed.push(format!("{}: {e}", doc.name())),
+            }
+        }
+        if saved > 0 {
+            self.git.refresh();
+        }
+        if !failed.is_empty() {
+            return Err(io::Error::other(failed.join("   ")));
+        }
+        self.message = format!(
+            "Saved {saved} {}",
+            if saved == 1 { "file" } else { "files" }
+        );
+        Ok(())
+    }
+    // Compute every edit before changing any buffer. Files that were closed open as
+    // unsaved tabs, so nothing reaches the disk without a save.
+    pub(super) fn renamed(&mut self, value: &serde_json::Value) -> io::Result<()> {
+        let mut open = Vec::new();
+        let mut closed = Vec::new();
+        for (path, edits) in crate::lsp::workspace_edit(value)? {
+            let path = resolve(&path)?;
+            if let Some(i) = self
+                .docs
+                .iter()
+                .position(|d| d.path.as_ref() == Some(&path))
+            {
+                open.push((i, crate::lsp::edits(&self.docs[i], &edits)?));
+            } else if path.is_file() {
+                let mut doc = Document::open(path)?;
+                doc.apply_edits(crate::lsp::edits(&doc, &edits)?)?;
+                closed.push(doc);
+            } else {
+                return Err(io::Error::other(format!("{} is missing", path.display())));
+            }
+        }
+        let count = open.len() + closed.len();
+        if count == 0 {
+            self.message = "Nothing to rename".into();
+            return Ok(());
+        }
+        for (i, edits) in &open {
+            self.docs[*i].check_edits(edits)?;
+        }
+        for (i, edits) in open {
+            self.docs[i].apply_edits(edits)?;
+            self.lsp.flush(&self.docs[i], false);
+        }
+        self.docs.extend(closed);
+        self.message = format!(
+            "Renamed in {count} {}   Alt+S save all",
+            if count == 1 { "file" } else { "files" }
+        );
+        Ok(())
+    }
     pub(super) fn matching_bracket(&mut self) {
         let doc = self.edit();
         if let Some(at) = syntax::matching(doc, doc.pos()) {

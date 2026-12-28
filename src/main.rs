@@ -1,4 +1,5 @@
 mod app;
+mod changes;
 mod document;
 mod explorer;
 mod git;

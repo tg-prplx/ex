@@ -3,7 +3,7 @@ mod data;
 mod transport;
 use crate::{document::Document, syntax};
 pub use completion::Suggestion;
-pub use data::{Diagnostic, Point, Target, edits, hover};
+pub use data::{Diagnostic, Point, Target, edits, hover, workspace_edit};
 use data::{path, uri};
 use serde_json::{Value, json};
 use std::{
@@ -73,6 +73,7 @@ pub enum Request {
     References,
     Symbols,
     Format,
+    Rename,
 }
 impl Request {
     fn method(self) -> &'static str {
@@ -83,6 +84,7 @@ impl Request {
             Self::References => "references",
             Self::Symbols => "documentSymbol",
             Self::Format => "formatting",
+            Self::Rename => "rename",
         }
     }
 }
@@ -247,6 +249,12 @@ impl Lsp {
         }
     }
     pub fn request(&mut self, doc: &Document, kind: Request) -> io::Result<()> {
+        self.ask(doc, kind, None)
+    }
+    pub fn rename(&mut self, doc: &Document, name: &str) -> io::Result<()> {
+        self.ask(doc, Request::Rename, Some(name))
+    }
+    fn ask(&mut self, doc: &Document, kind: Request, new_name: Option<&str>) -> io::Result<()> {
         let (name, lang, _) =
             server(doc).ok_or_else(|| io::Error::other("No language server for this file"))?;
         let srv = self
@@ -264,6 +272,9 @@ impl Lsp {
         let mut params = json!({"textDocument":{"uri":uri(file)}});
         if !matches!(kind, Request::Symbols | Request::Format) {
             params["position"] = Point::from(doc, doc.pos()).json();
+        }
+        if let Some(new_name) = new_name {
+            params["newName"] = json!(new_name);
         }
         if kind == Request::References {
             params["context"] = json!({"includeDeclaration":true});

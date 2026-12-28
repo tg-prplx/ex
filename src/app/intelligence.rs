@@ -21,6 +21,7 @@ impl App {
             || self.view.syntax.busy()
             || self.lsp.active()
             || self.git.busy()
+            || self.changes.busy()
             || self.completion_due.is_some()
             || self.inline.waiting()
             || self.searcher.as_ref().is_some_and(Search::busy)
@@ -39,6 +40,7 @@ impl App {
             redraw |= search.poll(&mut dialog.hits);
         }
         let doc = &self.docs[self.active];
+        redraw |= self.changes.poll(doc, self.git.serial());
         let (changed, response) = self.lsp.poll(doc, &self.tree.root);
         redraw |= changed;
         self.lsp.ensure(doc, &self.tree.root);
@@ -132,6 +134,14 @@ impl App {
         self.lsp.ensure(doc, &self.tree.root);
         if kind == Request::Completion {
             self.complete(true);
+            return Ok(());
+        }
+        if kind == Request::Rename {
+            let name = self.doc().word();
+            if name.is_empty() {
+                return Err(io::Error::other("Put the cursor on a name to rename it"));
+            }
+            self.ask(Kind::Symbol, name);
             return Ok(());
         }
         self.lsp.request(doc, kind)?;
@@ -324,6 +334,7 @@ impl App {
                 Target::symbols(&value, self.doc().path.as_deref().unwrap(), &mut targets);
                 self.targets("Document symbols", targets);
             }
+            Request::Rename => self.renamed(&value)?,
             Request::Format => {
                 let edits = lsp::edits(self.doc(), &value)?;
                 if edits.is_empty() {

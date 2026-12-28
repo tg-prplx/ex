@@ -61,6 +61,7 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
         Kind::Trash(path) => (format!("Delete {}?", label(path)), "!", RED),
         Kind::Reload => (format!("Discard edits to {}?", app.doc().name()), "!", RED),
         Kind::Recent => ("Open Recent".into(), "/", TEAL),
+        Kind::Symbol => ("Rename symbol".into(), "→", GOLD),
     };
     let icon = if !nerd {
         icon
@@ -78,7 +79,7 @@ pub(super) fn dialog(frame: &mut Frame, app: &mut App, w: usize, h: usize) {
                     "\u{ea7f}"
                 }
             }
-            Kind::Rename(_) => "\u{ea73}",
+            Kind::Rename(_) | Kind::Symbol => "\u{ea73}",
             Kind::LineNumber => "\u{ea94}",
             _ => icon,
         }
